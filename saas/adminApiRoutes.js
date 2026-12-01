@@ -5,6 +5,7 @@ const usageRegistry = require("./usageRegistry");
 const tokenRegistry = require("./tokenRegistry");
 const paymentAccess = require("./paymentAccess");
 const maintenanceMode = require("./maintenanceMode");
+const liveLogs = require("./liveLogs");
 const { requireAdmin } = require("./adminAuth");
 const router = express.Router();
 router.use(express.json(), requireAdmin);
@@ -56,6 +57,35 @@ router.get("/maintenance-mode", (_req, res) => res.json(maintenanceMode.getStatu
 
 router.post("/maintenance-mode", (req, res) => {
     return res.json({ ok: true, ...maintenanceMode.setEnabled(req.body?.maintenance === true) });
+});
+
+router.get("/logs/recent", (req, res) => {
+    const channel = ["server", "website"].includes(req.query.channel) ? req.query.channel : undefined;
+    return res.json({ entries: liveLogs.recent({ channel, since: req.query.since, limit: req.query.limit }) });
+});
+
+router.get("/logs/stream", (req, res) => {
+    const channels = new Set(String(req.query.channels || "server,website").split(",").filter(channel => ["server", "website"].includes(channel)));
+    res.status(200).set({
+        "Content-Type": "text/event-stream",
+        "Cache-Control": "no-cache, no-transform",
+        "Connection": "keep-alive",
+        "X-Accel-Buffering": "no",
+    });
+    res.flushHeaders();
+    const send = entry => {
+        if (channels.has(entry.channel)) res.write(`data: ${JSON.stringify(entry)}\n\n`);
+    };
+    for (const entry of liveLogs.recent({ limit: 200 })) send(entry);
+    const unsubscribe = liveLogs.subscribe(send);
+    const heartbeat = setInterval(() => res.write(": keep-alive\n\n"), 20000);
+    req.on("close", () => { clearInterval(heartbeat); unsubscribe(); });
+});
+
+router.post("/logs/clear", (req, res) => {
+    const channel = ["server", "website"].includes(req.body?.channel) ? req.body.channel : undefined;
+    liveLogs.clear(channel);
+    return res.json({ ok: true });
 });
 
 router.delete("/tokens", async (req, res) => {

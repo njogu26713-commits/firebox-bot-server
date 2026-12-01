@@ -8,10 +8,16 @@
 
 const fireboxWebhook = require("./saas/fireboxWebhook");
 const botManager = require("./saas/botManager");
+const liveLogs = require("./saas/liveLogs");
 
 // ── Log noise filter ──────────────────────────────────────────────────────────
 const _origError = console.error.bind(console);
 const _origLog   = console.log.bind(console);
+const printable = value => {
+    if (value instanceof Error) return value.stack || value.message;
+    if (typeof value === "string") return value;
+    try { return JSON.stringify(value); } catch (_) { return String(value); }
+};
 
 const CLEAN_SIGNAL_ERRORS = [
     { match: "Bad MAC",                                           msg: "⚠️  [Signal] Corrupt session key — will auto-refresh." },
@@ -36,6 +42,7 @@ const COOLDOWN_MS = 30_000;
 
 function interceptLog(originalFn, args) {
     const raw = String(args[0] ?? "");
+    liveLogs.add("server", args.map(printable).join(" "), originalFn === _origError ? "error" : "info");
     for (const { match, msg } of CLEAN_SIGNAL_ERRORS) {
         if (raw.includes(match)) {
             if (msg === null) return;
@@ -86,6 +93,13 @@ app.use(express.json({
     },
 }));
 app.use(express.urlencoded({ extended: true }));
+
+app.post("/api/website-logs", (req, res) => {
+    const level = ["info", "warn", "error"].includes(req.body?.level) ? req.body.level : "info";
+    const message = String(req.body?.message || "").trim();
+    if (message) liveLogs.add("website", message, level);
+    return res.sendStatus(204);
+});
 
 app.use(session({
     secret: process.env.SESSION_SECRET || require("crypto").randomBytes(32).toString("hex"),
