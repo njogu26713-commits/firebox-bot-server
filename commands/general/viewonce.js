@@ -1,4 +1,14 @@
-const { downloadMediaMessage } = require("@whiskeysockets/baileys");
+const { downloadContentFromMessage, normalizeMessageContent } = require("@whiskeysockets/baileys");
+
+async function downloadQuotedMedia(media, type) {
+    // Download the normalized image/video node itself. Passing the outer
+    // view-once wrapper to downloadMediaMessage can make Baileys miss the
+    // media directPath and throw "No valid media URL or directPath".
+    const stream = await downloadContentFromMessage(media, type, {});
+    const chunks = [];
+    for await (const chunk of stream) chunks.push(chunk);
+    return Buffer.concat(chunks);
+}
 
 module.exports = {
     name: "viewonceopen",
@@ -10,49 +20,27 @@ module.exports = {
 
         try {
             console.log("🔍 ViewOnce Debug: Processing command...");
-            // Extract quoted imageMessage or videoMessage
             const quoted = message.message?.extendedTextMessage?.contextInfo?.quotedMessage;
             if (!quoted) {
                 return await sock.sendMessage(jid, { text: "❌ Please reply to a view-once message." }, { quoted: message });
             }
 
-            // WhatsApp may wrap the quoted media in several nested containers.
-            // Unwrap them for type/caption detection; Baileys handles the same
-            // structure when downloading the complete quoted message below.
-            let mediaContent = quoted;
-            for (let i = 0; i < 5; i++) {
-                const wrapper = mediaContent?.ephemeralMessage ||
-                                mediaContent?.viewOnceMessage ||
-                                mediaContent?.viewOnceMessageV2 ||
-                                mediaContent?.viewOnceMessageV2Extension ||
-                                mediaContent?.documentWithCaptionMessage;
-                if (!wrapper?.message) break;
-                mediaContent = wrapper.message;
-            }
-
+            // Normalize view-once/ephemeral/document-with-caption wrappers so
+            // the media node retains its directPath and mediaKey.
+            const mediaContent = normalizeMessageContent(quoted) || quoted;
             const imageMsg = mediaContent.imageMessage;
             const videoMsg = mediaContent.videoMessage;
 
             if (imageMsg) {
                 console.log("📸 Found Image Message");
-                const buffer = await downloadMediaMessage(
-                    { message: quoted },
-                    "buffer",
-                    {},
-                    { logger: console }
-                );
-                await sock.sendMessage(jid, { image: buffer, caption: imageMsg.caption || '' }, { quoted: message });
+                const buffer = await downloadQuotedMedia(imageMsg, "image");
+                await sock.sendMessage(jid, { image: buffer, caption: imageMsg.caption || "" }, { quoted: message });
             } else if (videoMsg) {
                 console.log("🎥 Found Video Message");
-                const buffer = await downloadMediaMessage(
-                    { message: quoted },
-                    "buffer",
-                    {},
-                    { logger: console }
-                );
-                await sock.sendMessage(jid, { video: buffer, caption: videoMsg.caption || '' }, { quoted: message });
+                const buffer = await downloadQuotedMedia(videoMsg, "video");
+                await sock.sendMessage(jid, { video: buffer, caption: videoMsg.caption || "" }, { quoted: message });
             } else {
-                await sock.sendMessage(jid, { text: '❌ Please reply to a view-once image or video.' }, { quoted: message });
+                await sock.sendMessage(jid, { text: "❌ Please reply to a view-once image or video." }, { quoted: message });
             }
         } catch (err) {
             console.error("❌ ViewOnce Error:", err);

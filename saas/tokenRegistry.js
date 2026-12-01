@@ -130,6 +130,14 @@ module.exports = {
         // must remain selectable here so its owner can renew the same token.
         return { token: normalized, phone: decryptPhone(record), record, records, mongo };
     },
+    async getByHash(tokenHash) {
+        const hash = String(tokenHash || "");
+        if (!/^[a-f0-9]{64}$/.test(hash)) return null;
+        const record = await useMongo()
+            ? await FireboxToken.findOne({ tokenHash: hash }).lean()
+            : readRecords().find(item => item.tokenHash === hash);
+        return record ? plain(record) : null;
+    },
     async create(phone) {
         const normalized = normalizePhone(phone);
         const token = makeToken();

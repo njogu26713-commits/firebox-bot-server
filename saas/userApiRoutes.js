@@ -128,6 +128,93 @@ router.post("/token/pair-code", async (req, res) => {
     } catch (error) { res.status(400).json({ error: error.message || "Failed to generate pairing code." }); }
 });
 
+// ── Token dashboard authentication ───────────────────────────────────────────
+// Dashboard sessions store only the SHA-256 token hash. The raw Firebox token
+// is never stored in the session, returned by status, or placed in a URL.
+router.post("/dashboard/login", async (req, res) => {
+    try {
+        const resolved = await tokenRegistry.resolveForPayment(req.body?.token);
+        req.session.dashboardTokenHash = resolved.record.tokenHash;
+        req.session.botTokenHash = resolved.record.tokenHash;
+        return res.json({ ok: true, authenticated: true });
+    } catch (error) {
+        return res.status(401).json({ error: error.message || "Invalid Firebox token." });
+    }
+});
+
+async function dashboardRecord(req, res) {
+    const hash = req.session.dashboardTokenHash;
+    if (!hash) {
+        res.status(401).json({ error: "Dashboard authentication required." });
+        return null;
+    }
+    const record = await tokenRegistry.getByHash(hash);
+    if (!record) {
+        req.session.dashboardTokenHash = null;
+        req.session.botTokenHash = null;
+        res.status(401).json({ error: "Firebox token no longer exists." });
+        return null;
+    }
+    return { hash, record };
+}
+
+function dashboardStatus(record, instance) {
+    const expiresAt = record.expiresAt ? new Date(record.expiresAt) : null;
+    const expired = !!expiresAt && expiresAt.getTime() <= Date.now();
+    return {
+        authenticated: true,
+        tokenStatus: record.status,
+        phone: record.phone ? `••••••${String(record.phone).slice(-4)}` : null,
+        status: instance?.status || "offline",
+        running: instance?.status === "online" || instance?.status === "connecting",
+        reconnecting: !!instance?.isReconnecting,
+        myJid: instance?.myJid || null,
+        hasQr: !!instance?.latestQr,
+        startedAt: instance?.botStartTime ? new Date(instance.botStartTime * 1000).toISOString() : null,
+        consecutiveFailures: Number(instance?.consecutiveFailures || 0),
+        expiresAt: expiresAt ? expiresAt.toISOString() : null,
+        expired,
+        planDays: record.planDays || null,
+        requiresPayment: record.requiresPayment === true,
+        lastUsedAt: record.lastUsedAt ? new Date(record.lastUsedAt).toISOString() : null,
+        pairingAttempts: Number(record.pairingAttempts || 0),
+    };
+}
+
+router.get("/dashboard/status", async (req, res) => {
+    try {
+        const auth = await dashboardRecord(req, res);
+        if (!auth) return;
+        const instance = botManager.instances.get(auth.hash);
+        return res.json(dashboardStatus(auth.record, instance));
+    } catch (error) {
+        return res.status(500).json({ error: "Could not load dashboard status." });
+    }
+});
+
+router.post("/dashboard/restart", async (req, res) => {
+    try {
+        const auth = await dashboardRecord(req, res);
+        if (!auth) return;
+        const expired = auth.record.expiresAt && Date.parse(auth.record.expiresAt) <= Date.now();
+        if (auth.record.status !== "active" || expired) {
+            return res.status(403).json({ error: "An active, unexpired Firebox plan is required to restart the bot." });
+        }
+        botManager.stop(auth.hash);
+        await new Promise(resolve => setTimeout(resolve, 2000));
+        const instance = await botManager.start(auth.hash);
+        return res.json({ ok: true, ...dashboardStatus(auth.record, instance) });
+    } catch (error) {
+        return res.status(500).json({ error: error.message || "Could not restart the bot." });
+    }
+});
+
+router.post("/dashboard/logout", (req, res) => {
+    req.session.dashboardTokenHash = null;
+    req.session.botTokenHash = null;
+    return res.json({ ok: true, authenticated: false });
+});
+
 router.use((req, res, next) => {
     if (req.session.accountId || isPanelProxy(req)) return next();
     return res.status(401).json({ error: "Sign in required." });
