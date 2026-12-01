@@ -9,6 +9,8 @@ class BotManager {
     constructor() {
         /** @type {Map<string, BotInstance>} */
         this.instances = new Map();
+        /** @type {Map<string, Promise>} */
+        this.starting = new Map();
     }
 
     /**
@@ -26,8 +28,15 @@ class BotManager {
      */
     async start(userId) {
         const instance = this.get(userId);
+        const inFlight = this.starting.get(userId);
+        if (inFlight) {
+            await inFlight;
+            return instance;
+        }
         if (instance.status === "offline" && !instance.isReconnecting) {
-            await instance.start();
+            const startPromise = instance.start().finally(() => this.starting.delete(userId));
+            this.starting.set(userId, startPromise);
+            await startPromise;
         }
         return instance;
     }
