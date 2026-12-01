@@ -34,7 +34,15 @@ class BotManager {
 
     async restorePersisted() {
         const tokenRegistry = require("./tokenRegistry");
-        const botIds = await tokenRegistry.listActiveBotIds();
+        let botIds = [];
+        for (let attempt = 1; attempt <= 6; attempt++) {
+            botIds = await tokenRegistry.listActiveBotIds();
+            if (botIds.length || attempt === 6) break;
+            const delay = attempt * 5000;
+            console.warn(`⏳ No persisted bots found yet; retrying restore in ${delay / 1000}s (attempt ${attempt}/6).`);
+            await new Promise(resolve => setTimeout(resolve, delay));
+        }
+        console.log(`🔁 Persistent bot restore found ${botIds.length} active bot(s).`);
         for (const botId of botIds) {
             try {
                 await this.start(botId);

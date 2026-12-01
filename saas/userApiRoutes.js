@@ -185,7 +185,12 @@ router.get("/dashboard/status", async (req, res) => {
     try {
         const auth = await dashboardRecord(req, res);
         if (!auth) return;
-        const instance = botManager.instances.get(auth.hash);
+        let instance = botManager.instances.get(auth.hash);
+        const expired = auth.record.expiresAt && Date.parse(auth.record.expiresAt) <= Date.now();
+        const eligible = auth.record.status === "active" && !expired;
+        if (eligible && (!instance || (instance.status === "offline" && !instance.isReconnecting))) {
+            instance = await botManager.start(auth.hash);
+        }
         return res.json(dashboardStatus(auth.record, instance));
     } catch (error) {
         return res.status(500).json({ error: "Could not load dashboard status." });
