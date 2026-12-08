@@ -32,7 +32,7 @@ const getUser = async (id) => {
             const doc = await User.findOneAndUpdate(
                 { id },
                 { $setOnInsert: { id, xp: 0, level: 1, coins: 0, inventory: "[]" } },
-                { upsert: true, new: true, setDefaultsOnInsert: true }
+                { upsert: true, returnDocument: "after", setDefaultsOnInsert: true }
             );
             return toCompat(doc);
         } catch (e) {

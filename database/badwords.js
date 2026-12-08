@@ -21,7 +21,7 @@ module.exports = {
         const w = word.toLowerCase();
         if (isOnline()) {
             try {
-                await BadwordDB.findOneAndUpdate({ word: w }, { word: w }, { upsert: true, new: true });
+                await BadwordDB.findOneAndUpdate({ word: w }, { word: w }, { upsert: true, returnDocument: "after" });
                 return true;
             } catch (e) { console.error("❌ addBadword:", e.message); }
         }

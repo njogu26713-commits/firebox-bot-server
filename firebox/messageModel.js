@@ -71,7 +71,7 @@ const saveMessage = async (m, sock) => {
                     mediaPath,
                     timestamp: m.messageTimestamp,
                 },
-                { upsert: true, new: true }
+                { upsert: true, returnDocument: "after" }
             ).catch(() => {});
         } else {
             const textContent = (message.conversation || message.extendedTextMessage?.text ||

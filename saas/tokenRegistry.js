@@ -210,7 +210,7 @@ module.exports = {
                         $set: { status: "active", phoneHash: phoneDigest(normalized), expiresAt, planDays: duration, requiresPayment: false },
                         $addToSet: { paidPaymentRefs: reference },
                     },
-                    { new: true },
+                    { returnDocument: "after" },
                 ).lean();
                 if (updated) return plain(updated);
                 const afterRace = await FireboxToken.findOne({ tokenHash: existing.tokenHash }).lean();
@@ -327,7 +327,7 @@ module.exports = {
             const updated = await FireboxToken.findOneAndUpdate(
                 { tokenHash },
                 { $set: { status: "active", expiresAt: null, planDays: null, requiresPayment: false } },
-                { new: true },
+                { returnDocument: "after" },
             ).lean();
             if (!updated) throw new Error("Firebox token not found.");
             return plain(updated);

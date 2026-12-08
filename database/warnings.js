@@ -27,7 +27,7 @@ module.exports = {
                 const doc = await WarningDB.findOneAndUpdate(
                     { userId, groupId },
                     { $inc: { count: 1 } },
-                    { upsert: true, new: true, setDefaultsOnInsert: true }
+                    { upsert: true, returnDocument: "after", setDefaultsOnInsert: true }
                 );
                 return doc.count;
             } catch (e) { console.error("❌ addWarning:", e.message); }

@@ -24,7 +24,7 @@ async function useDatabaseAuthState(sessionName = "session") {
     const writeData = async (data, keyId) => {
         try {
             const value = JSON.stringify(data, BufferJSON.replacer);
-            await BaileysAuth.findOneAndUpdate({ keyId }, { keyId, value }, { upsert: true, new: true });
+            await BaileysAuth.findOneAndUpdate({ keyId }, { keyId, value }, { upsert: true, returnDocument: "after" });
         } catch (e) {
             console.error("❌ Auth write error:", e.message);
         }

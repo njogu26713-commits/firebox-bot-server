@@ -22,7 +22,7 @@ module.exports = {
         if (isOnline()) {
             try {
                 const doc = await RulesDB.findOneAndUpdate(
-                    { groupId }, { groupId, rulesText }, { upsert: true, new: true }
+                    { groupId }, { groupId, rulesText }, { upsert: true, returnDocument: "after" }
                 );
                 return doc;
             } catch (e) { console.error("❌ setRules:", e.message); }
