@@ -608,7 +608,7 @@ class BotInstance {
                 // A restored Baileys session can deliver a newly received
                 // message as `append`. Only pass recent append events onward;
                 // old history was already rejected above and by commandHandler.
-                if (isAppend && this.botStartTime && (!msgTime || msgTime - this.botStartTime > 120)) {
+                if (isAppend && this.botStartTime && msgTime && msgTime - this.botStartTime > 120) {
                     console.log(`[${this.userId}] Ignoring non-live append message ${m.key?.id || "unknown"}.`);
                     continue;
                 }
