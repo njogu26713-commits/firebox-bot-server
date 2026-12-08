@@ -593,13 +593,22 @@ class BotInstance {
         sock.ev.on("messages.upsert", (upsert) => {
             const messages = Array.isArray(upsert?.messages) ? upsert.messages : [];
             console.log(`[${this.userId}] messages.upsert type=${upsert?.type || "unknown"} count=${messages.length}`);
-            if (upsert.type !== "notify") return;
+            const isNotify = upsert.type === "notify";
+            const isAppend = upsert.type === "append";
+            if (!isNotify && !isAppend) return;
 
             for (const m of messages) {
                 if (!m) continue;
                 const msgTime = m.messageTimestamp ? Number(m.messageTimestamp) : 0;
                 if (this.botStartTime && msgTime && msgTime < this.botStartTime) {
                     console.log(`[${this.userId}] Ignoring pre-connect message ${m.key?.id || "unknown"}.`);
+                    continue;
+                }
+                // A restored Baileys session can deliver a newly received
+                // message as `append`. Only pass recent append events onward;
+                // old history was already rejected above and by commandHandler.
+                if (isAppend && this.botStartTime && (!msgTime || msgTime - this.botStartTime > 120)) {
+                    console.log(`[${this.userId}] Ignoring non-live append message ${m.key?.id || "unknown"}.`);
                     continue;
                 }
 
@@ -609,7 +618,7 @@ class BotInstance {
                     handleAutomation(sock, m)
                         .catch(err => console.error(`[${this.userId}] Automation error:`, err));
                     if (m.message) {
-                        handleMessages(sock, { messages: [m], type: upsert.type })
+                        handleMessages(sock, { messages: [m], type: "notify" })
                             .then(() => console.log(`[${this.userId}] Message handling finished for ${m.key?.id || "unknown"}.`))
                             .catch(err => console.error(`[${this.userId}] Message handling error:`, err));
                     }
