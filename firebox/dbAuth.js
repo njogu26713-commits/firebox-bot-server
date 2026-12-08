@@ -24,7 +24,7 @@ async function useDatabaseAuthState(sessionName = "session") {
     const writeData = async (data, keyId) => {
         try {
             const value = JSON.stringify(data, BufferJSON.replacer);
-            await BaileysAuth.findOneAndUpdate({ keyId }, { keyId, value }, { upsert: true, returnDocument: "after" });
+            await BaileysAuth.findOneAndUpdate({ keyId }, { keyId, value }, { upsert: true, returnDocument: "after" }).maxTimeMS(15000);
         } catch (e) {
             console.error("❌ Auth write error:", e.message);
         }
@@ -32,7 +32,7 @@ async function useDatabaseAuthState(sessionName = "session") {
 
     const readData = async (keyId) => {
         try {
-            const record = await BaileysAuth.findOne({ keyId }).lean();
+            const record = await BaileysAuth.findOne({ keyId }).maxTimeMS(15000).lean();
             return record ? JSON.parse(record.value, BufferJSON.reviver) : null;
         } catch (e) {
             console.error("❌ Auth read error:", e.message);
@@ -42,7 +42,7 @@ async function useDatabaseAuthState(sessionName = "session") {
 
     const removeData = async (keyId) => {
         try {
-            await BaileysAuth.deleteOne({ keyId });
+            await BaileysAuth.deleteOne({ keyId }).maxTimeMS(15000);
         } catch (e) {
             console.error("❌ Auth remove error:", e.message);
         }
@@ -92,7 +92,7 @@ async function useDatabaseAuthState(sessionName = "session") {
 async function clearDatabaseAuthState(sessionName = "session") {
     if (!isOnline()) return false;
     const escapedPrefix = `${sessionName}_`.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    await BaileysAuth.deleteMany({ keyId: { $regex: `^${escapedPrefix}` } });
+    await BaileysAuth.deleteMany({ keyId: { $regex: `^${escapedPrefix}` } }).maxTimeMS(15000);
     return true;
 }
 

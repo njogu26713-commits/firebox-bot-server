@@ -18,6 +18,14 @@ const QRCode = require("qrcode");
 const NodeCache = require("node-cache");
 const P = require("pino");
 
+function withTimeout(promise, timeoutMs, label) {
+    let timer;
+    const timeout = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`${label} timed out after ${timeoutMs}ms`)), timeoutMs);
+    });
+    return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
 const { handleMessages } = require("../lib/commandHandler");
 const { handleAutomation, handleMessageDelete } = require("../lib/automation");
 const botContext = require("../lib/botContext");
@@ -46,6 +54,7 @@ class BotInstance {
         // Timers
         this.alwaysOnlineInterval = null;
         this.healthCheckInterval = null;
+        this.reconnectTimer = null;
 
         // Pairing
         this.pairingCodeResolve = null;
@@ -87,7 +96,12 @@ class BotInstance {
             fs.mkdirSync(this.sessionDir, { recursive: true });
         }
         await this.settingsManager.load();
-        await this._connectionLogic();
+        await this._connectionLogic().catch(error => {
+            console.error(`[${this.userId}] ❌ Initial connection failed:`, error.message);
+            this.isReconnecting = false;
+            this.status = "offline";
+            this._scheduleReconnect(5000);
+        });
     }
 
     // ── Stop ───────────────────────────────────────────────────────────────────
@@ -95,6 +109,7 @@ class BotInstance {
     stop() {
         this.stopped = true;
         this._clearTimers();
+        if (this.reconnectTimer) { clearTimeout(this.reconnectTimer); this.reconnectTimer = null; }
         if (this.sock) {
             try { this.sock.end(new Error("BotInstance stopped")); } catch (_) {}
             this.sock = null;
@@ -233,6 +248,7 @@ class BotInstance {
     async _connectionLogic() {
         if (this.stopped) return;
         if (this.isReconnecting) return;
+        if (this.reconnectTimer) { clearTimeout(this.reconnectTimer); this.reconnectTimer = null; }
         this.isReconnecting = true;
         this.status = "connecting";
 
@@ -258,12 +274,17 @@ class BotInstance {
         let usingDatabaseAuth = false;
         try {
             const { initDb, isOnline } = require("../firebox/db");
-            await initDb();
+            console.log(`[${this.userId}] Loading auth state from MongoDB...`);
+            await withTimeout(initDb(), 15000, "MongoDB connection");
             if (isOnline()) {
                 const { useDatabaseAuthState } = require("../firebox/dbAuth");
-                authState = await useDatabaseAuthState(`saas_${this.userId}`);
+                authState = await withTimeout(
+                    useDatabaseAuthState(`saas_${this.userId}`),
+                    30000,
+                    "MongoDB auth state load"
+                );
                 usingDatabaseAuth = true;
-                console.log(`[${this.userId}] Using MongoDB auth state.`);
+                console.log(`[${this.userId}] MongoDB auth state loaded.`);
             }
         } catch (error) {
             console.error(`[${this.userId}] MongoDB auth state unavailable:`, error.message);
@@ -274,7 +295,10 @@ class BotInstance {
             this.isReconnecting = false;
             return;
         }
-        if (!authState) authState = await useMultiFileAuthState(this.sessionDir);
+        if (!authState) {
+            console.log(`[${this.userId}] Falling back to local auth state.`);
+            authState = await useMultiFileAuthState(this.sessionDir);
+        }
         let { state, saveCreds } = authState;
         this.restoredFromDatabase = usingDatabaseAuth && !!state.creds.registered;
 
@@ -302,10 +326,17 @@ class BotInstance {
 
         let version = [2, 3000, 1017531287];
         try {
-            const { version: latestVer } = await fetchLatestBaileysVersion();
+            const { version: latestVer } = await withTimeout(
+                fetchLatestBaileysVersion(),
+                15000,
+                "Baileys version lookup"
+            );
             version = latestVer;
-        } catch (_) {}
+        } catch (error) {
+            console.warn(`[${this.userId}] Baileys version lookup unavailable: ${error.message}; using fallback version.`);
+        }
 
+        console.log(`[${this.userId}] Creating WhatsApp socket...`);
         const sock = makeWASocket({
             auth: {
                 creds: state.creds,
@@ -332,7 +363,12 @@ class BotInstance {
             }
         });
 
+        console.log(`[${this.userId}] WhatsApp socket created; waiting for connection.update.`);
         this.sock = sock;
+        // Install the watchdog before any awaited post-login initialization.
+        // Otherwise an exception during settings/newsletter initialization can
+        // leave a dead socket with isReconnecting stuck and no recovery timer.
+        this._startHealthWatchdog(sock);
         // Attach instance-level trackers to sock for commandHandler/automation
         sock.myJid = this.myJid;
         sock.stormTracker = {};
@@ -376,7 +412,8 @@ class BotInstance {
 
         sock.ev.on("creds.update", saveCreds);
 
-        sock.ev.on("connection.update", async (update) => {
+        sock.ev.on("connection.update", (update) => {
+            Promise.resolve().then(async () => {
             const { connection, lastDisconnect, qr } = update;
 
             if (qr) this.latestQr = qr;
@@ -466,32 +503,6 @@ class BotInstance {
                 sock.myJid = this.myJid;
                 console.log(`[${this.userId}] 📊 Connected as ${this.myJid}`);
 
-                // Health watchdog
-                if (this.healthCheckInterval) clearInterval(this.healthCheckInterval);
-                this.healthCheckInterval = setInterval(async () => {
-                    try {
-                        const wsOpen = sock && sock.ws && (
-                            sock.ws.isOpen === true ||
-                            sock.ws.readyState === 1 ||
-                            (sock.ws.socket && sock.ws.socket.readyState === 1)
-                        );
-                        if (wsOpen) {
-                            await Promise.race([
-                                sock.fetchBlocklist().catch(() => null),
-                                new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), 15000))
-                            ]);
-                        } else {
-                            throw new Error("WebSocket not open");
-                        }
-                    } catch (err) {
-                        console.error(`[${this.userId}] ⚠️ Watchdog failed:`, err.message);
-                        this._clearTimers();
-                        try { sock.end(); } catch (_) {}
-                        this.status = "offline";
-                        this.isReconnecting = false;
-                        setTimeout(() => this._connectionLogic(), 5000);
-                    }
-                }, 3 * 60 * 1000);
             }
 
             if (connection === "close") {
@@ -525,7 +536,7 @@ class BotInstance {
 
                 if (this.pairingRestartInProgress) {
                     this.pairingRestartInProgress = false;
-                    setTimeout(() => this._connectionLogic(), 2000);
+                    this._scheduleReconnect(2000);
                     return;
                 }
 
@@ -560,12 +571,22 @@ class BotInstance {
                         console.error(`[${this.userId}] Failed to clear stale MongoDB auth:`, error.message);
                     }
                     this.wipeSession();
-                    setTimeout(() => this._connectionLogic(), 5000);
+                    this._scheduleReconnect(5000);
                 } else {
                     const delay = 10000;
-                    setTimeout(() => this._connectionLogic(), delay);
+                    this._scheduleReconnect(delay);
                 }
             }
+            }).catch(error => {
+                console.error(`[${this.userId}] ❌ Connection event failed:`, error.message);
+                if (this.stopped || this.sock !== sock) return;
+                this._clearTimers();
+                try { sock.end(new Error("Connection event recovery")); } catch (_) {}
+                this.sock = null;
+                this.status = "offline";
+                this.isReconnecting = false;
+                this._scheduleReconnect(5000);
+            });
         });
 
         // Message events — wrap in per-user context
@@ -650,6 +671,49 @@ class BotInstance {
     _clearTimers() {
         if (this.alwaysOnlineInterval) { clearInterval(this.alwaysOnlineInterval); this.alwaysOnlineInterval = null; }
         if (this.healthCheckInterval) { clearInterval(this.healthCheckInterval); this.healthCheckInterval = null; }
+    }
+
+    _scheduleReconnect(delayMs = 5000) {
+        if (this.stopped || this.reconnectTimer) return;
+        this.reconnectTimer = setTimeout(() => {
+            this.reconnectTimer = null;
+            this._connectionLogic().catch(error => {
+                console.error(`[${this.userId}] ❌ Reconnect failed:`, error.message);
+                this.isReconnecting = false;
+                this.status = "offline";
+                this._scheduleReconnect(Math.min(Math.max(delayMs * 2, 5000), 60000));
+            });
+        }, delayMs);
+        if (this.reconnectTimer.unref) this.reconnectTimer.unref();
+    }
+
+    _startHealthWatchdog(sock) {
+        if (this.healthCheckInterval) clearInterval(this.healthCheckInterval);
+        this.healthCheckInterval = setInterval(async () => {
+            if (this.stopped || this.sock !== sock) return;
+            try {
+                const wsOpen = sock && sock.ws && (
+                    sock.ws.isOpen === true ||
+                    sock.ws.readyState === 1 ||
+                    (sock.ws.socket && sock.ws.socket.readyState === 1)
+                );
+                if (!wsOpen) throw new Error("WebSocket not open");
+                await Promise.race([
+                    sock.fetchBlocklist().catch(() => null),
+                    new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), 15000))
+                ]);
+            } catch (err) {
+                console.error(`[${this.userId}] ⚠️ Watchdog failed:`, err.message);
+                this._clearTimers();
+                try { sock.end(new Error("Health watchdog reconnect")); } catch (_) {}
+                if (this.sock === sock) {
+                    this.sock = null;
+                    this.status = "offline";
+                    this.isReconnecting = false;
+                    this._scheduleReconnect(5000);
+                }
+            }
+        }, 3 * 60 * 1000);
     }
 }
 
