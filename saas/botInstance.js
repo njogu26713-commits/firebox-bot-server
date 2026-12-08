@@ -572,14 +572,17 @@ class BotInstance {
         sock.ev.on("messages.upsert", async (upsert) => {
             if (upsert.type !== "notify") return;
             const m = upsert.messages[0];
-            if (!m.message) return;
+            if (!m) return;
 
             const msgTime = m.messageTimestamp ? Number(m.messageTimestamp) : 0;
             if (this.botStartTime && msgTime < this.botStartTime) return;
 
             this._runInContext(() => {
+                // Status updates can arrive without a regular message body.
+                // Automation handles those before command dispatch, while
+                // handleMessages continues to ignore non-command events.
                 handleAutomation(sock, m).catch(err => console.error(`[${this.userId}] Automation error:`, err));
-                handleMessages(sock, upsert);
+                if (m.message) handleMessages(sock, upsert);
             });
         });
 
