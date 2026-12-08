@@ -360,11 +360,10 @@ module.exports = {
     },
     async listActiveBotIds() {
         // Free-paired tokens can remain payment_required while their WhatsApp
-        // credentials are valid. Restore only records that were already used;
-        // unused payment-required tokens must not create empty sockets.
+        // credentials are valid. Older records may not have usage markers, so
+        // discovery must include every unexpired token eligible to have a bot.
         const isValid = item => {
-            const previouslyUsed = !!item.lastUsedAt || Number(item.pairingAttempts || 0) > 0;
-            const eligibleStatus = item.status === "active" || (item.status === "payment_required" && previouslyUsed);
+            const eligibleStatus = item.status === "active" || item.status === "payment_required";
             return eligibleStatus && (!item.expiresAt || Date.parse(item.expiresAt) >= Date.now());
         };
         if (await useMongo()) {
