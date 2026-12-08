@@ -26,7 +26,7 @@ function withTimeout(promise, timeoutMs, label) {
     return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
-const { handleMessages } = require("../lib/commandHandler");
+const { handleMessages, commands } = require("../lib/commandHandler");
 const { handleAutomation, handleMessageDelete } = require("../lib/automation");
 const botContext = require("../lib/botContext");
 const { createUserStore } = require("../firebox/jsonStore");
@@ -364,6 +364,7 @@ class BotInstance {
         });
 
         console.log(`[${this.userId}] WhatsApp socket created; waiting for connection.update.`);
+        console.log(`[${this.userId}] Command handler ready with ${commands.size} command aliases.`);
         this.sock = sock;
         // Install the watchdog before any awaited post-login initialization.
         // Otherwise an exception during settings/newsletter initialization can
