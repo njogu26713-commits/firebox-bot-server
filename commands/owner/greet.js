@@ -3,7 +3,7 @@ const jsonStore = require("../../firebox/jsonStore");
 
 module.exports = {
     name: "greet",
-    aliases: ["greetdm"],
+    aliases: ["greetdm", "autogreet"],
     description: "Manage the DM auto-greeting feature",
     category: "owner",
     isOwnerOnly: true,
