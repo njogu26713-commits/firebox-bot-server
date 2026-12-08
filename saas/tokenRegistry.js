@@ -359,9 +359,16 @@ module.exports = {
         return removed;
     },
     async listActiveBotIds() {
-        const isValid = item => item.status === "active" && (!item.expiresAt || Date.parse(item.expiresAt) >= Date.now());
+        // Free-paired tokens can remain payment_required while their WhatsApp
+        // credentials are valid. Restore only records that were already used;
+        // unused payment-required tokens must not create empty sockets.
+        const isValid = item => {
+            const previouslyUsed = !!item.lastUsedAt || Number(item.pairingAttempts || 0) > 0;
+            const eligibleStatus = item.status === "active" || (item.status === "payment_required" && previouslyUsed);
+            return eligibleStatus && (!item.expiresAt || Date.parse(item.expiresAt) >= Date.now());
+        };
         if (await useMongo()) {
-            return (await FireboxToken.find({ status: "active" }).select({ tokenHash: 1, expiresAt: 1 }).lean())
+            return (await FireboxToken.find({ status: { $in: ["active", "payment_required"] } }).select({ tokenHash: 1, expiresAt: 1, lastUsedAt: 1, pairingAttempts: 1 }).lean())
                 .filter(isValid).map(item => item.tokenHash);
         }
         return readRecords().filter(isValid).map(item => item.tokenHash);
