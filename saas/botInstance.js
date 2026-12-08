@@ -590,25 +590,36 @@ class BotInstance {
         });
 
         // Message events — wrap in per-user context
-        sock.ev.on("messages.upsert", async (upsert) => {
+        sock.ev.on("messages.upsert", (upsert) => {
+            const messages = Array.isArray(upsert?.messages) ? upsert.messages : [];
+            console.log(`[${this.userId}] messages.upsert type=${upsert?.type || "unknown"} count=${messages.length}`);
             if (upsert.type !== "notify") return;
-            const m = upsert.messages[0];
-            if (!m) return;
 
-            const msgTime = m.messageTimestamp ? Number(m.messageTimestamp) : 0;
-            if (this.botStartTime && msgTime < this.botStartTime) return;
+            for (const m of messages) {
+                if (!m) continue;
+                const msgTime = m.messageTimestamp ? Number(m.messageTimestamp) : 0;
+                if (this.botStartTime && msgTime && msgTime < this.botStartTime) {
+                    console.log(`[${this.userId}] Ignoring pre-connect message ${m.key?.id || "unknown"}.`);
+                    continue;
+                }
 
-            this._runInContext(() => {
-                // Status updates can arrive without a regular message body.
-                // Automation handles those before command dispatch, while
-                // handleMessages continues to ignore non-command events.
-                handleAutomation(sock, m).catch(err => console.error(`[${this.userId}] Automation error:`, err));
-                if (m.message) handleMessages(sock, upsert);
-            });
+                this._runInContext(() => {
+                    // Run automation independently. A slow or failed automation
+                    // task must never prevent command dispatch for this message.
+                    handleAutomation(sock, m)
+                        .catch(err => console.error(`[${this.userId}] Automation error:`, err));
+                    if (m.message) {
+                        handleMessages(sock, { messages: [m], type: upsert.type })
+                            .then(() => console.log(`[${this.userId}] Message handling finished for ${m.key?.id || "unknown"}.`))
+                            .catch(err => console.error(`[${this.userId}] Message handling error:`, err));
+                    }
+                });
+            }
         });
 
-        sock.ev.on("messages.update", async (update) => {
-            this._runInContext(() => handleMessageDelete(sock, update));
+        sock.ev.on("messages.update", (update) => {
+            this._runInContext(() => handleMessageDelete(sock, update))
+                .catch(err => console.error(`[${this.userId}] Message update error:`, err));
         });
 
         sock.ev.on("call", async (calls) => {
