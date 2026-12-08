@@ -17,6 +17,13 @@ module.exports = {
             "`.gemini38flash <prompt>` — Fast everyday assistant mode\n" +
             "`.summarize` — Summarize the latest group discussion\n" +
             "`.imagine <description>` — Generate an image\n\n" +
+            "*FIREBOX V6 AI TOOLS*\n" +
+            "`.askimage` / `.askaudio` / `.transcribe` — Analyze or transcribe media\n" +
+            "`.debug` / `.sql` / `.regex` / `.diagram` — Developer tools\n" +
+            "`.pdfask` — Ask questions about a replied PDF\n" +
+            "`.emailai` / `.resumebuilder` — Professional writing\n" +
+            "`.quiz` / `.teach` / `.research` — Learning and research\n" +
+            "`.prompt` / `.humanize` / `.flashcards` / `.exam` / `.dictionary`\n\n" +
             "_These are Firebox AI modes. AI requests share a per-user hourly and daily limit._";
         return sock.sendMessage(jid, { text }, { quoted: msg });
     }

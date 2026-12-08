@@ -139,7 +139,7 @@ const resize = {
 };
 
 const transcribevideo = {
-    name: "transcribevideo", aliases: ["transcribe", "videototext"], category: "media",
+    name: "transcribevideo", aliases: ["videototext"], category: "media",
     description: "Extract spoken words from a video.",
     execute: async ctx => {
         const found = await requireMedia(ctx, ["video"], "a video");

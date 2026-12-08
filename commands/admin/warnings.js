@@ -1,4 +1,5 @@
 const { getWarnings } = require("../../database/warnings");
+const { getWarningLimit } = require("../../lib/groupModeration");
 
 module.exports = {
     name: "warnings",
@@ -10,8 +11,9 @@ module.exports = {
         
         try {
             const count = await getWarnings(user, jid);
+            const limit = getWarningLimit(jid);
             await sock.sendMessage(jid, { 
-                text: `📊 *Warning Status:* @${user.split("@")[0]}\n*Current Warnings:* ${count}/3`, 
+                text: `📊 *Warning Status:* @${user.split("@")[0]}\n*Current Warnings:* ${count}/${limit}`,
                 mentions: [user] 
             }, { quoted: msg });
         } catch (err) {

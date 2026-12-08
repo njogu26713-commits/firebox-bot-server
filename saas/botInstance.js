@@ -606,6 +606,18 @@ class BotInstance {
                 const { id, participants, action } = update;
                 const settings = this.settingsManager.get();
 
+                const statsKey = `group_stats_${id}`;
+                const stats = this.store.get(statsKey, { total: 0, members: {}, joins: 0, leaves: 0, hourly: {}, daily: {} });
+                if (action === "add") stats.joins = Number(stats.joins || 0) + participants.length;
+                if (action === "remove" || action === "leave") stats.leaves = Number(stats.leaves || 0) + participants.length;
+                this.store.set(statsKey, stats);
+
+                if (action === "add" && this.store.get(`antiraid_${id}`, false) && participants.length >= 3) {
+                    await sock.groupParticipantsUpdate(id, participants, "remove").catch(() => {});
+                    await sock.sendMessage(id, { text: `🛡️ Anti-raid removed ${participants.length} simultaneous join(s).` }).catch(() => {});
+                    return;
+                }
+
                 const localMode = this.store.get(`events_mode_${id}`, null);
                 const isActive = localMode !== null ? (localMode === "on") : settings.groupEventsGlobal;
                 if (!isActive) return;

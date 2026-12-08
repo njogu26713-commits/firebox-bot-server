@@ -1,4 +1,5 @@
 const { addWarning } = require("../../database/warnings");
+const { getWarningLimit, addModLog } = require("../../lib/groupModeration");
 
 module.exports = {
     name: "warn",
@@ -13,15 +14,17 @@ module.exports = {
 
         try {
             const count = await addWarning(user, jid);
+            const limit = getWarningLimit(jid);
             
-            if (count >= 3) {
-                await sock.sendMessage(jid, { text: `🚫 *Warning Limit Reached:* @${user.split("@")[0]} has been warned 3 times and will be removed.`, mentions: [user] });
+            if (count >= limit) {
+                await sock.sendMessage(jid, { text: `🚫 *Warning Limit Reached:* @${user.split("@")[0]} has been warned ${limit} times and will be removed.`, mentions: [user] });
                 await sock.groupParticipantsUpdate(jid, [user], "remove");
                 const { clearWarnings } = require("../../database/warnings");
                 await clearWarnings(user, jid);
+                addModLog(jid, { action: "warn-remove", detail: user });
             } else {
                 await sock.sendMessage(jid, { 
-                    text: `⚠️ *Warning Issued:* @${user.split("@")[0]}\n*Total Warnings:* ${count}/3\n_Be careful not to break the rules again!_`, 
+                    text: `⚠️ *Warning Issued:* @${user.split("@")[0]}\n*Total Warnings:* ${count}/${limit}\n_Be careful not to break the rules again!_`,
                     mentions: [user] 
                 }, { quoted: msg });
             }
