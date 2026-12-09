@@ -69,7 +69,9 @@ const session = require("express-session");
 const cors = require("cors");
 
 const app = express();
-const PORT = 3000;
+// Railway, Render, and similar platforms provide the listening port through
+// PORT. Falling back to 3000 keeps local development unchanged.
+const PORT = Number.parseInt(process.env.PORT, 10) || 3000;
 
 const allowedOrigins = String(process.env.FRONTEND_URL || "")
     .split(",")
