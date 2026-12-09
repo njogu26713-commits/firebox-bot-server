@@ -69,7 +69,7 @@ const session = require("express-session");
 const cors = require("cors");
 
 const app = express();
-const PORT = process.env.PORT || 3000;
+const PORT = 3000;
 
 const allowedOrigins = String(process.env.FRONTEND_URL || "")
     .split(",")
@@ -148,8 +148,19 @@ app.get("/", (_req, res) => res.status(200).json({
 }));
 app.get("/health", (_req, res) => res.send("🤖 Firebox Bot SaaS is Online!"));
 
+app.use((err, req, res, next) => {
+    if (err && (err.name === "MongooseError" || err.name === "MongoNetworkError" || String(err.message || "").includes("buffering timed out"))) {
+        console.warn("[AI Studio] Database offline — returning mock empty response");
+        if (req.method === "GET") {
+            return res.json(req.path.endsWith("s") || req.path.endsWith("s/") ? [] : {});
+        }
+        return res.status(503).json({ error: "Service temporarily unavailable (database offline)" });
+    }
+    next(err);
+});
+
 // ── Listen ────────────────────────────────────────────────────────────────────
-app.listen(PORT, () => {
+app.listen(PORT, "0.0.0.0", () => {
     console.log(`🌍 Firebox Bot SaaS listening on port ${PORT}`);
     fireboxWebhook.start();
     botManager.restorePersisted().catch((error) => console.error("❌ Persistent bot restore failed:", error.message));

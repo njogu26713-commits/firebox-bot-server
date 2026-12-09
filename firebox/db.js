@@ -1,4 +1,5 @@
 const mongoose = require("mongoose");
+mongoose.set("bufferCommands", false); // Fail fast when MongoDB is not connected
 
 let isDatabaseOnline = false;
 

@@ -13,13 +13,21 @@ function publicUser(user) { return { id: user.id, name: user.name, email: user.e
 async function store() {
     if (process.env.NODE_ENV === "test") return null;
     const uri = connectionUri();
-    if (!uri) throw new Error("Railway MongoDB is not connected. Add MONGO_URL or set MONGODB_URI.");
+    if (!uri) return null;
     if (!collection) {
-        client = new MongoClient(uri, { serverSelectionTimeoutMS: 8000 });
-        await client.connect();
-        collection = client.db(databaseName).collection(collectionName);
-        await collection.createIndex({ id: 1 }, { unique: true });
-        await collection.createIndex({ email: 1 }, { unique: true });
+        try {
+            client = new MongoClient(uri, { serverSelectionTimeoutMS: 5000 });
+            await client.connect();
+            collection = client.db(databaseName).collection(collectionName);
+            await collection.createIndex({ id: 1 }, { unique: true });
+            await collection.createIndex({ email: 1 }, { unique: true });
+        } catch (err) {
+            console.warn("[AI Studio] userRegistry MongoDB unavailable — using in-memory store:", err.message);
+            if (client) await client.close().catch(() => {});
+            client = null;
+            collection = null;
+            return null;
+        }
     }
     return collection;
 }

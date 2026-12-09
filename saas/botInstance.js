@@ -22,8 +22,20 @@ function withTimeout(promise, timeoutMs, label) {
     let timer;
     const timeout = new Promise((_, reject) => {
         timer = setTimeout(() => reject(new Error(`${label} timed out after ${timeoutMs}ms`)), timeoutMs);
+        if (timer.unref) timer.unref();
     });
     return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+function extractTimestampSeconds(rawTs) {
+    if (!rawTs) return 0;
+    let num = rawTs;
+    if (typeof num === "object") {
+        num = typeof num.toNumber === "function" ? num.toNumber() : (num.low || 0);
+    }
+    num = Number(num);
+    if (!Number.isFinite(num) || num <= 0) return 0;
+    return num > 10000000000 ? Math.floor(num / 1000) : Math.floor(num);
 }
 
 const { handleMessages, commands } = require("../lib/commandHandler");
@@ -45,6 +57,7 @@ class BotInstance {
         this.latestQr = null;
         this.myJid = null;
         this.botStartTime = null;
+        this.lastActivityAt = null;
         this.status = "offline"; // offline | connecting | online
         this.isReconnecting = false;
         this.stopped = false;
@@ -161,7 +174,16 @@ class BotInstance {
             // called. Do not rely only on that event to restart pairing.
             setTimeout(() => {
                 if (this.pairingRestartInProgress && !this.isReconnecting && !this.stopped) {
-                    this._connectionLogic();
+                    this._connectionLogic().catch(err => {
+                        console.error(`[${this.userId}] ❌ Pairing restart connection failed:`, err.message);
+                        this.isReconnecting = false;
+                        this.status = "offline";
+                        if (this.pairingCodeReject) {
+                            this.pairingCodeReject(err);
+                            this.pairingCodeResolve = null;
+                            this.pairingCodeReject = null;
+                        }
+                    });
                 }
             }, 150);
         });
@@ -251,6 +273,7 @@ class BotInstance {
         if (this.reconnectTimer) { clearTimeout(this.reconnectTimer); this.reconnectTimer = null; }
         this.isReconnecting = true;
         this.status = "connecting";
+        this.connectingStartedAt = Date.now();
 
         // SESSION_ID restore
         if (this.sessionId && !this.sessionIdInvalid) {
@@ -322,7 +345,7 @@ class BotInstance {
         const usePairingCode = !!this.pendingPairingNumber && !state.creds.registered;
 
         const msgRetryCounterCache = new NodeCache();
-        const logger = P({ level: "silent" });
+        const logger = P({ level: "error" });
 
         let version = [2, 3000, 1017531287];
         try {
@@ -344,7 +367,7 @@ class BotInstance {
             },
             logger,
             version,
-            markOnline: true,
+            markOnlineOnConnect: true,
             browser: Browsers.ubuntu("Chrome"),
             msgRetryCounterCache,
             defaultQueryTimeoutMs: 60000,
@@ -413,6 +436,26 @@ class BotInstance {
 
         sock.ev.on("creds.update", saveCreds);
 
+        // Safety net: if the underlying WebSocket closes without triggering
+        // connection.update close while the bot still thinks it's online, recover.
+        if (typeof sock.ws?.on === "function") {
+            sock.ws.on("close", () => {
+                const t = setTimeout(() => {
+                    if (!this.stopped && this.sock === sock && this.status === "online" && !this.isReconnecting) {
+                        console.warn(`[${this.userId}] ⚠️ WebSocket closed silently; scheduling reconnect.`);
+                        this._clearTimers();
+                        try { sock.end(new Error("WebSocket closed safety recovery")); } catch (_) {}
+                        if (this.sock === sock) {
+                            this.sock = null;
+                            this.status = "offline";
+                            this._scheduleReconnect(3000);
+                        }
+                    }
+                }, 3000);
+                if (t.unref) t.unref();
+            });
+        }
+
         sock.ev.on("connection.update", (update) => {
             Promise.resolve().then(async () => {
             const { connection, lastDisconnect, qr } = update;
@@ -460,6 +503,15 @@ class BotInstance {
                 this.consecutiveFailures = 0;
                 this.status = "online";
                 this.botStartTime = Math.floor(Date.now() / 1000);
+                this.lastActivityAt = Date.now();
+
+                // Set myJid immediately before any async work so early messages
+                // see the active identity right away.
+                const rawMyJid = (sock.user && sock.user.id) || "";
+                const cleanJid = rawMyJid.split(":")[0];
+                const domain = rawMyJid.includes("@lid") ? "@lid" : "@s.whatsapp.net";
+                this.myJid = cleanJid ? cleanJid + domain : "";
+                sock.myJid = this.myJid;
                 console.log(`[${this.userId}] ✅ Bot connected!`);
 
                 // Init DB
@@ -481,27 +533,24 @@ class BotInstance {
 
                 if (this.alwaysOnlineInterval) clearInterval(this.alwaysOnlineInterval);
                 this.alwaysOnlineInterval = setInterval(async () => {
+                    if (this.stopped || this.sock !== sock || this.status !== "online") return;
                     const s = this.settingsManager.get();
                     if (s.alwaysOnline) await sock.sendPresenceUpdate("available").catch(() => {});
                 }, 15000);
+                if (this.alwaysOnlineInterval.unref) this.alwaysOnlineInterval.unref();
 
-                // Resolve newsletter JID
-                try {
-                    const metadata = await sock.newsletterMetadata("invite", "0029Vb8elJp77qVJlCeiNX26").catch(() => null);
-                    if (metadata && metadata.id) {
-                        this.newsletterJid = metadata.id;
-                        this.newsletterName = metadata.subject || "Firebox Bot Updates";
-                        sock.newsletterJid = this.newsletterJid;
-                        sock.newsletterName = this.newsletterName;
-                    }
-                } catch (_) {}
+                // Resolve newsletter JID in the background so it never stalls open handling
+                sock.newsletterMetadata("invite", "0029Vb8elJp77qVJlCeiNX26")
+                    .then((metadata) => {
+                        if (metadata && metadata.id && this.sock === sock) {
+                            this.newsletterJid = metadata.id;
+                            this.newsletterName = metadata.subject || "Firebox Bot Updates";
+                            sock.newsletterJid = this.newsletterJid;
+                            sock.newsletterName = this.newsletterName;
+                        }
+                    })
+                    .catch(() => {});
 
-                // Set myJid
-                const myJid = (sock.user && sock.user.id) || "";
-                const cleanJid = myJid.split(":")[0];
-                const domain = myJid.includes("@lid") ? "@lid" : "@s.whatsapp.net";
-                this.myJid = cleanJid ? cleanJid + domain : "";
-                sock.myJid = this.myJid;
                 console.log(`[${this.userId}] 📊 Connected as ${this.myJid}`);
 
             }
@@ -591,41 +640,7 @@ class BotInstance {
         });
 
         // Message events — wrap in per-user context
-        sock.ev.on("messages.upsert", (upsert) => {
-            const messages = Array.isArray(upsert?.messages) ? upsert.messages : [];
-            console.log(`[${this.userId}] messages.upsert type=${upsert?.type || "unknown"} count=${messages.length}`);
-            const isNotify = upsert.type === "notify";
-            const isAppend = upsert.type === "append";
-            if (!isNotify && !isAppend) return;
-
-            for (const m of messages) {
-                if (!m) continue;
-                const msgTime = m.messageTimestamp ? Number(m.messageTimestamp) : 0;
-                if (this.botStartTime && msgTime && msgTime < this.botStartTime) {
-                    console.log(`[${this.userId}] Ignoring pre-connect message ${m.key?.id || "unknown"}.`);
-                    continue;
-                }
-                // A restored Baileys session can deliver a newly received
-                // message as `append`. Only pass recent append events onward;
-                // old history was already rejected above and by commandHandler.
-                if (isAppend && this.botStartTime && msgTime && msgTime - this.botStartTime > 120) {
-                    console.log(`[${this.userId}] Ignoring non-live append message ${m.key?.id || "unknown"}.`);
-                    continue;
-                }
-
-                this._runInContext(() => {
-                    // Run automation independently. A slow or failed automation
-                    // task must never prevent command dispatch for this message.
-                    handleAutomation(sock, m)
-                        .catch(err => console.error(`[${this.userId}] Automation error:`, err));
-                    if (m.message) {
-                        handleMessages(sock, { messages: [m], type: "notify" })
-                            .then(() => console.log(`[${this.userId}] Message handling finished for ${m.key?.id || "unknown"}.`))
-                            .catch(err => console.error(`[${this.userId}] Message handling error:`, err));
-                    }
-                });
-            }
-        });
+        sock.ev.on("messages.upsert", (upsert) => this._handleMessagesUpsert(sock, upsert));
 
         sock.ev.on("messages.update", (update) => {
             this._runInContext(() => handleMessageDelete(sock, update))
@@ -689,6 +704,47 @@ class BotInstance {
         });
     }
 
+    _handleMessagesUpsert(sock, upsert, handlers = {}) {
+        const dispatchAutomation = handlers.handleAutomation || handleAutomation;
+        const dispatchMessages = handlers.handleMessages || handleMessages;
+
+        this.lastActivityAt = Date.now();
+        const messages = Array.isArray(upsert?.messages) ? upsert.messages : [];
+        console.log(`[${this.userId}] messages.upsert type=${upsert?.type || "unknown"} count=${messages.length}`);
+        const isNotify = upsert?.type === "notify";
+        const isAppend = upsert?.type === "append";
+        if (!isNotify && !isAppend) return;
+
+        const nowSec = Math.floor(Date.now() / 1000);
+        for (const m of messages) {
+            if (!m) continue;
+            const msgTime = extractTimestampSeconds(m.messageTimestamp);
+            if (this.botStartTime && msgTime && msgTime < this.botStartTime - 5) {
+                console.log(`[${this.userId}] Ignoring pre-connect message ${m.key?.id || "unknown"}.`);
+                continue;
+            }
+            // A restored Baileys session can deliver a newly received
+            // message as `append`. Reject only genuinely old (>120s) append
+            // messages, never live ones arriving minutes/hours after connect.
+            if (isAppend && msgTime && nowSec - msgTime > 120) {
+                console.log(`[${this.userId}] Ignoring non-live append message ${m.key?.id || "unknown"} (${nowSec - msgTime}s old).`);
+                continue;
+            }
+
+            this._runInContext(() => {
+                // Run automation independently. A slow or failed automation
+                // task must never prevent command dispatch for this message.
+                dispatchAutomation(sock, m)
+                    .catch(err => console.error(`[${this.userId}] Automation error:`, err));
+                if (m.message) {
+                    dispatchMessages(sock, { messages: [m], type: "notify" })
+                        .then(() => console.log(`[${this.userId}] Message handling finished for ${m.key?.id || "unknown"}.`))
+                        .catch(err => console.error(`[${this.userId}] Message handling error:`, err));
+                }
+            });
+        }
+    }
+
     _clearTimers() {
         if (this.alwaysOnlineInterval) { clearInterval(this.alwaysOnlineInterval); this.alwaysOnlineInterval = null; }
         if (this.healthCheckInterval) { clearInterval(this.healthCheckInterval); this.healthCheckInterval = null; }
@@ -708,33 +764,63 @@ class BotInstance {
         if (this.reconnectTimer.unref) this.reconnectTimer.unref();
     }
 
+    async _runWatchdogCheck(sock) {
+        if (this.stopped || this.sock !== sock) return;
+        try {
+            const wsClosed = Boolean(!sock || !sock.ws || sock.ws.isClosed === true || sock.ws.readyState === 3 || sock.ws.socket?.readyState === 3);
+            const wsOpen = Boolean(sock && sock.ws && (
+                sock.ws.isOpen === true ||
+                sock.ws.readyState === 1 ||
+                (sock.ws.socket && sock.ws.socket.readyState === 1)
+            ));
+
+            if (this.status === "connecting") {
+                const stalledMs = Date.now() - (this.connectingStartedAt || Date.now());
+                if (wsClosed && stalledMs > 15000) {
+                    throw new Error("WebSocket closed during handshake");
+                }
+                if (stalledMs > 3 * 60 * 1000 && !this.latestQr && !this.pairingCodeResolve) {
+                    throw new Error("Connection handshake stalled");
+                }
+                return;
+            }
+
+            if (this.status !== "online") return;
+            if (!wsOpen) throw new Error("WebSocket not open");
+
+            // Ensure Baileys event buffer never stays stuck and holds messages.upsert
+            if (typeof sock.ev?.isBuffering === "function" && sock.ev.isBuffering()) {
+                try { sock.ev.flush(); } catch (_) {}
+            }
+
+            // Active ping probe — do NOT swallow errors so silent/zombie sockets reconnect
+            const pingQuery = typeof sock.query === "function"
+                ? sock.query({
+                    tag: "iq",
+                    attrs: { to: "s.whatsapp.net", type: "get", xmlns: "w:p" },
+                    content: [{ tag: "ping", attrs: {} }]
+                }, 15000)
+                : sock.fetchBlocklist();
+
+            await withTimeout(pingQuery, 15000, "Watchdog ping");
+            this.lastActivityAt = Date.now();
+        } catch (err) {
+            console.error(`[${this.userId}] ⚠️ Watchdog failed:`, err.message);
+            this._clearTimers();
+            try { sock.end(new Error("Health watchdog reconnect")); } catch (_) {}
+            if (this.sock === sock) {
+                this.sock = null;
+                this.status = "offline";
+                this.isReconnecting = false;
+                this._scheduleReconnect(3000);
+            }
+        }
+    }
+
     _startHealthWatchdog(sock) {
         if (this.healthCheckInterval) clearInterval(this.healthCheckInterval);
-        this.healthCheckInterval = setInterval(async () => {
-            if (this.stopped || this.sock !== sock) return;
-            try {
-                const wsOpen = sock && sock.ws && (
-                    sock.ws.isOpen === true ||
-                    sock.ws.readyState === 1 ||
-                    (sock.ws.socket && sock.ws.socket.readyState === 1)
-                );
-                if (!wsOpen) throw new Error("WebSocket not open");
-                await Promise.race([
-                    sock.fetchBlocklist().catch(() => null),
-                    new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), 15000))
-                ]);
-            } catch (err) {
-                console.error(`[${this.userId}] ⚠️ Watchdog failed:`, err.message);
-                this._clearTimers();
-                try { sock.end(new Error("Health watchdog reconnect")); } catch (_) {}
-                if (this.sock === sock) {
-                    this.sock = null;
-                    this.status = "offline";
-                    this.isReconnecting = false;
-                    this._scheduleReconnect(5000);
-                }
-            }
-        }, 3 * 60 * 1000);
+        this.healthCheckInterval = setInterval(() => this._runWatchdogCheck(sock), 45 * 1000);
+        if (this.healthCheckInterval.unref) this.healthCheckInterval.unref();
     }
 }
 

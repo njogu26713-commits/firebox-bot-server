@@ -2,6 +2,8 @@
   "ignore": [
     "session",
     "session/**",
+    "sessions",
+    "sessions/**",
     "database",
     "database/**",
     "temp_media",

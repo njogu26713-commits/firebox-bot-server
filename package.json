@@ -6,6 +6,8 @@
   "scripts": {
     "start": "node index.js",
     "dev": "nodemon index.js",
+    "build": "node --check index.js && node --check config.js",
+    "lint": "find index.js config.js firebox saas lib database commands plugins -name '*.js' -exec node --check {} +",
     "pm2": "pm2 start ecosystem.config.js",
     "logs": "pm2 logs firebox-bot",
     "test": "env -u MONGO_URL -u MONGO_PUBLIC_URL -u MONGODB_URI NODE_ENV=test node --test test/*.test.js"

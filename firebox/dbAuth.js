@@ -3,6 +3,17 @@ const { useMultiFileAuthState } = require("@whiskeysockets/baileys");
 const mongoose = require("mongoose");
 const { isOnline } = require("./db");
 
+function withDbTimeout(promise, ms = 8000) {
+    let timer;
+    return Promise.race([
+        promise,
+        new Promise((_, reject) => {
+            timer = setTimeout(() => reject(new Error(`Auth DB operation timed out after ${ms}ms`)), ms);
+            if (timer.unref) timer.unref();
+        }),
+    ]).finally(() => clearTimeout(timer));
+}
+
 const authSchema = new mongoose.Schema({
     keyId: { type: String, required: true, unique: true },
     value: { type: String },
@@ -22,17 +33,25 @@ async function useDatabaseAuthState(sessionName = "session") {
     }
 
     const writeData = async (data, keyId) => {
+        if (!isOnline() || mongoose.connection.readyState !== 1) return;
         try {
             const value = JSON.stringify(data, BufferJSON.replacer);
-            await BaileysAuth.findOneAndUpdate({ keyId }, { keyId, value }, { upsert: true, returnDocument: "after" }).maxTimeMS(15000);
+            await withDbTimeout(
+                BaileysAuth.findOneAndUpdate({ keyId }, { keyId, value }, { upsert: true, returnDocument: "after" }).maxTimeMS(8000),
+                8500
+            );
         } catch (e) {
             console.error("❌ Auth write error:", e.message);
         }
     };
 
     const readData = async (keyId) => {
+        if (!isOnline() || mongoose.connection.readyState !== 1) return null;
         try {
-            const record = await BaileysAuth.findOne({ keyId }).maxTimeMS(15000).lean();
+            const record = await withDbTimeout(
+                BaileysAuth.findOne({ keyId }).maxTimeMS(8000).lean(),
+                8500
+            );
             return record ? JSON.parse(record.value, BufferJSON.reviver) : null;
         } catch (e) {
             console.error("❌ Auth read error:", e.message);
@@ -41,8 +60,12 @@ async function useDatabaseAuthState(sessionName = "session") {
     };
 
     const removeData = async (keyId) => {
+        if (!isOnline() || mongoose.connection.readyState !== 1) return;
         try {
-            await BaileysAuth.deleteOne({ keyId }).maxTimeMS(15000);
+            await withDbTimeout(
+                BaileysAuth.deleteOne({ keyId }).maxTimeMS(8000),
+                8500
+            );
         } catch (e) {
             console.error("❌ Auth remove error:", e.message);
         }
