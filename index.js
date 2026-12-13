@@ -91,7 +91,10 @@ if (process.env.NODE_ENV === "production") app.set("trust proxy", 1);
 
 app.use(express.json({
     verify(req, _res, buffer) {
-        if (req.originalUrl.split("?")[0] === "/api/paystack/webhook") req.rawBody = Buffer.from(buffer);
+        const path = req.originalUrl.split("?")[0];
+        if (path === "/api/paystack/webhook" || path.startsWith("/api/internal/ai/")) {
+            req.rawBody = Buffer.from(buffer);
+        }
     },
 }));
 app.use(express.urlencoded({ extended: true }));
@@ -135,6 +138,7 @@ app.post("/api/paystack/webhook", async (req, res) => {
 app.use("/api/auth", require("./saas/authApiRoutes"));
 app.use("/api/admin", require("./saas/adminApiRoutes"));
 app.use("/api/bot", require("./saas/userApiRoutes"));
+app.use("/api/internal/ai", require("./saas/internalAiApi"));
 const { createDatabaseApiRouter } = require("./saas/fireboxDatabaseApi");
 const { requireAdmin } = require("./saas/adminAuth");
 app.use("/api/firebox-database/v1", createDatabaseApiRouter());
