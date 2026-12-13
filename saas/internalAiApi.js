@@ -8,13 +8,6 @@ const attempts = new Map();
 const WINDOW_MS = 60 * 60 * 1000;
 const MAX_ATTEMPTS = 5;
 
-function allowedPairing(phone) {
-    return tokenRegistry.listAdmin().then(records => records.some(record => {
-        if (record.phone !== phone || !["active", "payment_required"].includes(record.status)) return false;
-        return !record.expiresAt || Date.parse(record.expiresAt) >= Date.now();
-    }));
-}
-
 function rateLimit(userId) {
     const now = Date.now();
     const recent = (attempts.get(userId) || []).filter(timestamp => timestamp > now - WINDOW_MS);
@@ -24,35 +17,58 @@ function rateLimit(userId) {
     return true;
 }
 
-router.post("/generate-pairing", requireSignedAiRequest, async (req, res) => {
+router.post("/create-token", requireSignedAiRequest, async (req, res) => {
     const { action, userId, phone } = req.body || {};
     const cleanPhone = String(phone || "").replace(/\D/g, "");
-    const cleanUserId = String(userId || "").trim();
+    if (action !== "bot.create_token" || !String(userId || "").trim()) return res.status(403).json({ error: "This client is not authorized for the requested operation." });
+    if (cleanPhone.length < 7 || cleanPhone.length > 15) return res.status(400).json({ error: "Invalid phone number. Include country code, digits only." });
+    try {
+        const token = await tokenRegistry.create(cleanPhone);
+        return res.status(201).json({
+            token,
+            phone: cleanPhone,
+            paymentRequired: !require("./paymentAccess").isFreePairing(),
+            workspaceUrl: process.env.FIREBOX_BOT_WORKSPACE_URL || process.env.FIREBOX_PUBLIC_URL || "https://spiritedbotv5.firebox.live",
+        });
+    } catch (error) {
+        return res.status(400).json({ error: error.message || "Could not create the Firebox token." });
+    }
+});
 
-    if (action !== "bot.generate_pairing" || !cleanUserId) {
-        return res.status(403).json({ error: "This client is not authorized for the requested operation." });
+router.post("/token-status", requireSignedAiRequest, async (req, res) => {
+    const { action, userId, token } = req.body || {};
+    if (action !== "bot.token_status" || !String(userId || "").trim()) return res.status(403).json({ error: "This client is not authorized for the requested operation." });
+    try {
+        const record = await tokenRegistry.resolveForPayment(token);
+        const expired = record.record.expiresAt && Date.parse(record.record.expiresAt) <= Date.now();
+        return res.json({ active: record.record.status === "active" && !expired, paymentRequired: record.record.status !== "active", expired });
+    } catch (error) {
+        return res.status(400).json({ error: error.message || "Could not check token status." });
     }
-    if (cleanPhone.length < 7 || cleanPhone.length > 15) {
-        return res.status(400).json({ error: "Invalid phone number. Include country code, digits only." });
-    }
-    if (!rateLimit(cleanUserId)) {
-        return res.status(429).json({ error: "Pairing attempt limit exceeded. Try again later." });
-    }
+});
+
+router.post("/generate-pairing", requireSignedAiRequest, async (req, res) => {
+    const { action, userId, phone, token } = req.body || {};
+    const cleanPhone = String(phone || "").replace(/\D/g, "");
+    const cleanUserId = String(userId || "").trim();
+    if (action !== "bot.generate_pairing" || !cleanUserId) return res.status(403).json({ error: "This client is not authorized for the requested operation." });
+    if (cleanPhone.length < 7 || cleanPhone.length > 15) return res.status(400).json({ error: "Invalid phone number. Include country code, digits only." });
+    if (!rateLimit(cleanUserId)) return res.status(429).json({ error: "Pairing attempt limit exceeded. Try again later." });
 
     try {
-        if (!(await allowedPairing(cleanPhone))) {
-            return res.status(403).json({ error: "This phone number is not authorized for Firebox Bot pairing." });
-        }
-
-        const inst = botManager.get(cleanUserId);
+        const resolved = await tokenRegistry.resolve(token);
+        if (resolved.phone !== cleanPhone) return res.status(403).json({ error: "The token is not authorized for this phone number." });
+        const inst = botManager.get(resolved.record.tokenHash);
         if (inst.status === "online") {
-            return res.status(409).json({ error: "Already connected. Disconnect first." });
+            await tokenRegistry.markUsed(resolved);
+            return res.json({ ok: true, restored: true, code: "SESSION RESTORED" });
         }
         if (inst.status === "offline" && !inst.isReconnecting) inst.start().catch(() => {});
         const code = await inst.triggerPairingRestart(cleanPhone);
+        await tokenRegistry.markUsed(resolved);
         return res.json({ ok: true, code });
     } catch (error) {
-        return res.status(500).json({ error: error.message || "Failed to generate pairing code." });
+        return res.status(error.status || 500).json({ error: error.message || "Failed to generate pairing code." });
     }
 });
 
