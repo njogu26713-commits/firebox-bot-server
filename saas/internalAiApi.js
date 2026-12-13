@@ -32,9 +32,44 @@ router.post("/create-token", requireSignedAiRequest, async (req, res) => {
         });
     } catch (error) {
         if (String(error.message || "").includes("already has a Firebox token")) {
-            return res.status(409).json({ code: "TOKEN_EXISTS", error: "This phone number already has a Firebox token. Use the existing token instead." });
+            try {
+                const existing = await tokenRegistry.resolveByPhone(cleanPhone);
+                return res.json({ existing: true, phone: cleanPhone, paymentRequired: existing.record.requiresPayment === true && !require("./paymentAccess").isFreePairing(), workspaceUrl: process.env.FIREBOX_BOT_WORKSPACE_URL || process.env.FIREBOX_PUBLIC_URL || "https://spiritedbotv5.firebox.live" });
+            } catch (lookupError) {
+                return res.status(400).json({ error: lookupError.message || error.message || "Could not resolve the existing Firebox token." });
+            }
         }
         return res.status(400).json({ error: error.message || "Could not create the Firebox token." });
+    }
+});
+
+router.post("/token-status-by-phone", requireSignedAiRequest, async (req, res) => {
+    const { action, userId, phone } = req.body || {};
+    if (action !== "bot.token_status_by_phone" || !String(userId || "").trim()) return res.status(403).json({ error: "This client is not authorized for the requested operation." });
+    try {
+        const existing = await tokenRegistry.resolveByPhone(phone);
+        const paymentRequired = existing.record.requiresPayment === true && !require("./paymentAccess").isFreePairing();
+        return res.json({ active: existing.record.status === "active" && !paymentRequired, paymentRequired, workspaceUrl: process.env.FIREBOX_BOT_WORKSPACE_URL || process.env.FIREBOX_PUBLIC_URL || "https://spiritedbotv5.firebox.live" });
+    } catch (error) {
+        return res.status(400).json({ error: error.message || "Could not check the existing token." });
+    }
+});
+
+router.post("/generate-pairing-by-phone", requireSignedAiRequest, async (req, res) => {
+    const { action, userId, phone } = req.body || {};
+    const cleanUserId = String(userId || "").trim();
+    if (action !== "bot.generate_pairing_by_phone" || !cleanUserId) return res.status(403).json({ error: "This client is not authorized for the requested operation." });
+    try {
+        const resolved = await tokenRegistry.resolveByPhone(phone);
+        if (resolved.record.requiresPayment === true && !require("./paymentAccess").isFreePairing()) return res.status(402).json({ error: "A paid access plan is required before generating a pairing code." });
+        const inst = botManager.get(resolved.record.tokenHash);
+        if (inst.status === "online") return res.json({ ok: true, restored: true, code: "SESSION RESTORED" });
+        if (inst.status === "offline" && !inst.isReconnecting) inst.start().catch(() => {});
+        const code = await inst.triggerPairingRestart(resolved.phone);
+        await tokenRegistry.markUsed(resolved);
+        return res.json({ ok: true, code });
+    } catch (error) {
+        return res.status(error.status || 500).json({ error: error.message || "Failed to generate pairing code." });
     }
 });
 

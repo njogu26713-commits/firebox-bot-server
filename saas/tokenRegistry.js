@@ -292,6 +292,17 @@ module.exports = {
         if (record.requiresPayment === true && !freePairing) throw new Error("A paid access plan is required before this token can generate a pairing code.");
         return { token: normalized, phone: decryptPhone(record), record, records, mongo: await useMongo() };
     },
+    async resolveByPhone(phone) {
+        const normalized = normalizePhone(phone);
+        const mongo = await useMongo();
+        const records = mongo
+            ? await FireboxToken.find({ status: { $in: ["active", "payment_required"] } }).lean()
+            : readRecords();
+        const record = records.find(item => samePhone(item, normalized));
+        if (!record) throw new Error("No Firebox token exists for this phone number.");
+        if (record.expiresAt && Date.parse(record.expiresAt) < Date.now()) throw new Error("Firebox token has expired.");
+        return { token: decryptText(record.tokenCiphertext), phone: normalized, record, records, mongo };
+    },
     async markUsed(resolved) {
         if (resolved.mongo) {
             await FireboxToken.updateOne({ tokenHash: resolved.record.tokenHash }, { $set: { lastUsedAt: new Date() }, $inc: { pairingAttempts: 1 } });
