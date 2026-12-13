@@ -31,6 +31,9 @@ router.post("/create-token", requireSignedAiRequest, async (req, res) => {
             workspaceUrl: process.env.FIREBOX_BOT_WORKSPACE_URL || process.env.FIREBOX_PUBLIC_URL || "https://spiritedbotv5.firebox.live",
         });
     } catch (error) {
+        if (String(error.message || "").includes("already has a Firebox token")) {
+            return res.status(409).json({ code: "TOKEN_EXISTS", error: "This phone number already has a Firebox token. Use the existing token instead." });
+        }
         return res.status(400).json({ error: error.message || "Could not create the Firebox token." });
     }
 });
