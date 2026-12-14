@@ -317,7 +317,7 @@ class BotInstance {
                 "MongoDB auth state load"
             );
             usingDatabaseAuth = true;
-            console.log(`[${this.userId}] MongoDB auth state loaded from namespace saas_${this.userId}.`);
+            console.log(`[${this.userId}] MongoDB auth state loaded from namespace saas_${this.userId}; registered=${authState?.state?.creds?.registered === true}.`);
             } catch (error) {
                 console.error(`[${this.userId}] Persistent MongoDB auth unavailable:`, error.message);
                 this.isReconnecting = false;

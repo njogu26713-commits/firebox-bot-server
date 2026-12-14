@@ -126,10 +126,13 @@ async function clearDatabaseAuthState(sessionName = "session") {
 async function listDatabaseAuthBotIds() {
     if (!isOnline()) return [];
     const rows = await BaileysAuth.find({ keyId: { $regex: /^saas_.+_creds$/ } })
-        .select({ keyId: 1 })
+        .select({ keyId: 1, value: 1 })
         .lean()
         .maxTimeMS(15000);
     return rows
+        .filter(row => {
+            try { return JSON.parse(row.value || "{}").registered === true; } catch (_) { return false; }
+        })
         .map(row => String(row.keyId).match(/^saas_(.+)_creds$/)?.[1])
         .filter(Boolean);
 }
