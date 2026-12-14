@@ -122,4 +122,16 @@ async function clearDatabaseAuthState(sessionName = "session") {
     return true;
 }
 
-module.exports = { useDatabaseAuthState, clearDatabaseAuthState };
+/** Return bot IDs whose Baileys credential records are persisted in MongoDB. */
+async function listDatabaseAuthBotIds() {
+    if (!isOnline()) return [];
+    const rows = await BaileysAuth.find({ keyId: { $regex: /^saas_.+_creds$/ } })
+        .select({ keyId: 1 })
+        .lean()
+        .maxTimeMS(15000);
+    return rows
+        .map(row => String(row.keyId).match(/^saas_(.+)_creds$/)?.[1])
+        .filter(Boolean);
+}
+
+module.exports = { useDatabaseAuthState, clearDatabaseAuthState, listDatabaseAuthBotIds };

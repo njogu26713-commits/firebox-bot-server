@@ -55,6 +55,14 @@ class BotManager {
         let botIds = [];
         for (let attempt = 1; attempt <= 6; attempt++) {
             botIds = await tokenRegistry.listActiveBotIds();
+            if (!botIds.length && configuredMongoUri) {
+                const { listDatabaseAuthBotIds } = require("../firebox/dbAuth");
+                const authBotIds = await listDatabaseAuthBotIds();
+                if (authBotIds.length) {
+                    botIds = authBotIds;
+                    console.warn(`[RESTORE] Token registry returned 0 bots; discovered ${authBotIds.length} persisted Baileys auth namespace(s).`);
+                }
+            }
             if (botIds.length || attempt === 6) break;
             const delay = attempt * 5000;
             console.warn(`⏳ No persisted bots found yet; retrying restore in ${delay / 1000}s (attempt ${attempt}/6).`);
