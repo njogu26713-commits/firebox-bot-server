@@ -43,6 +43,15 @@ class BotManager {
 
     async restorePersisted() {
         const tokenRegistry = require("./tokenRegistry");
+        const configuredMongoUri = process.env.MONGO_URL || process.env.MONGODB_URI || process.env.MONGO_PUBLIC_URL;
+        if (configuredMongoUri) {
+            const { initDb, isOnline } = require("../firebox/db");
+            await initDb();
+            if (!isOnline()) {
+                throw new Error("MongoDB is configured but unavailable; refusing to restore from the empty local token file.");
+            }
+            console.log(`[RESTORE] Reading persistent bot registry from MongoDB database ${process.env.MONGODB_DATABASE || "firebox"}.`);
+        }
         let botIds = [];
         for (let attempt = 1; attempt <= 6; attempt++) {
             botIds = await tokenRegistry.listActiveBotIds();
