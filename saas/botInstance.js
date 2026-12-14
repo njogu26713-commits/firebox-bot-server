@@ -780,15 +780,28 @@ class BotInstance {
         const nowSec = Math.floor(Date.now() / 1000);
         for (const m of messages) {
             if (!m) continue;
+            // Baileys normally places Status updates under
+            // m.key.remoteJid/status@broadcast, but restored sessions and
+            // some protocol versions can expose the JID/participant on the
+            // message object instead. Normalize both forms before applying
+            // the ordinary chat filters.
+            const messageJid = m.key?.remoteJid || m.remoteJid;
+            const isStatus = messageJid === "status@broadcast";
+            if (isStatus) {
+                m.key = m.key || {};
+                m.key.remoteJid = "status@broadcast";
+                if (!m.key.participant && m.participant) m.key.participant = m.participant;
+                console.log(`[${this.userId}] Status update received participant=${m.key.participant || "unknown"} id=${m.key.id || "unknown"}`);
+            }
             const msgTime = extractTimestampSeconds(m.messageTimestamp);
-            if (this.botStartTime && msgTime && msgTime < this.botStartTime - 5) {
+            if (!isStatus && this.botStartTime && msgTime && msgTime < this.botStartTime - 5) {
                 console.log(`[${this.userId}] Ignoring pre-connect message ${m.key?.id || "unknown"}.`);
                 continue;
             }
             // A restored Baileys session can deliver a newly received
             // message as `append`. Reject only genuinely old (>120s) append
             // messages, never live ones arriving minutes/hours after connect.
-            if (isAppend && msgTime && nowSec - msgTime > 120) {
+            if (!isStatus && isAppend && msgTime && nowSec - msgTime > 120) {
                 console.log(`[${this.userId}] Ignoring non-live append message ${m.key?.id || "unknown"} (${nowSec - msgTime}s old).`);
                 continue;
             }
