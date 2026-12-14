@@ -572,13 +572,10 @@ class BotInstance {
                             sock.ws.socket?.readyState === 1
                         );
                         if (!wsOpen) throw new Error("WebSocket not open after connection recovery");
-                        const probe = typeof sock.query === "function"
-                            ? sock.query({
-                                tag: "iq",
-                                attrs: { to: "s.whatsapp.net", type: "get", xmlns: "w:p" },
-                                content: [{ tag: "ping", attrs: {} }],
-                            }, 15000)
-                            : sock.fetchBlocklist();
+                        // Use the same stable Baileys probe as the older
+                        // combined bot. A hand-built low-level IQ ping can
+                        // provoke service-unavailable (503) responses.
+                        const probe = sock.fetchBlocklist();
                         await withTimeout(probe, 15000, "Post-open WhatsApp probe");
                         this.lastActivityAt = Date.now();
                     } catch (error) {
@@ -888,16 +885,11 @@ class BotInstance {
                 try { sock.ev.flush(); } catch (_) {}
             }
 
-            // Active ping probe — do NOT swallow errors so silent/zombie sockets reconnect
-            const pingQuery = typeof sock.query === "function"
-                ? sock.query({
-                    tag: "iq",
-                    attrs: { to: "s.whatsapp.net", type: "get", xmlns: "w:p" },
-                    content: [{ tag: "ping", attrs: {} }]
-                }, 15000)
-                : sock.fetchBlocklist();
-
-            await withTimeout(pingQuery, 15000, "Watchdog ping");
+            // Use the stable Baileys probe used by the older combined bot.
+            // Do not send a hand-built low-level IQ ping here: repeated IQ
+            // probes were unique to the separated server and correlated with
+            // its 503/reconnect cycle.
+            await withTimeout(sock.fetchBlocklist(), 15000, "Watchdog blocklist probe");
             this.lastActivityAt = Date.now();
         } catch (err) {
             console.error(`[${this.userId}] ⚠️ Watchdog failed:`, err.message);
@@ -914,7 +906,7 @@ class BotInstance {
 
     _startHealthWatchdog(sock) {
         if (this.healthCheckInterval) clearInterval(this.healthCheckInterval);
-        this.healthCheckInterval = setInterval(() => this._runWatchdogCheck(sock), 45 * 1000);
+        this.healthCheckInterval = setInterval(() => this._runWatchdogCheck(sock), 3 * 60 * 1000);
         if (this.healthCheckInterval.unref) this.healthCheckInterval.unref();
     }
 }
