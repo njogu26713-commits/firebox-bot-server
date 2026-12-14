@@ -68,6 +68,7 @@ class BotInstance {
         this.alwaysOnlineInterval = null;
         this.healthCheckInterval = null;
         this.reconnectTimer = null;
+        this.postOpenCheckTimer = null;
 
         // Pairing
         this.pairingCodeResolve = null;
@@ -123,6 +124,7 @@ class BotInstance {
         this.stopped = true;
         this._clearTimers();
         if (this.reconnectTimer) { clearTimeout(this.reconnectTimer); this.reconnectTimer = null; }
+        if (this.postOpenCheckTimer) { clearTimeout(this.postOpenCheckTimer); this.postOpenCheckTimer = null; }
         if (this.sock) {
             try { this.sock.end(new Error("BotInstance stopped")); } catch (_) {}
             this.sock = null;
@@ -460,6 +462,16 @@ class BotInstance {
             Promise.resolve().then(async () => {
             const { connection, lastDisconnect, qr } = update;
 
+            // A 503 can leave the previous Baileys emitter draining after a
+            // replacement socket has already been installed. Ignore every
+            // late event from that stale socket; otherwise its close/open
+            // callbacks can flip the active instance offline or schedule a
+            // second reconnect over the healthy replacement.
+            if (this.sock !== sock) {
+                console.log(`[${this.userId}] Ignoring connection.update from stale socket (${connection || "unknown"}).`);
+                return;
+            }
+
             if (qr) this.latestQr = qr;
 
             // Trigger pairing code on the QR event — this is when WhatsApp signals
@@ -513,6 +525,56 @@ class BotInstance {
                 this.myJid = cleanJid ? cleanJid + domain : "";
                 sock.myJid = this.myJid;
                 console.log(`[${this.userId}] ✅ Bot connected!`);
+
+                // A WhatsApp 503 can emit an apparently successful `open`
+                // while Baileys is still holding inbound events in its
+                // buffer. Flush immediately instead of waiting for the
+                // normal watchdog cycle.
+                if (typeof sock.ev?.isBuffering === "function" && sock.ev.isBuffering()) {
+                    try {
+                        sock.ev.flush();
+                        console.log(`[${this.userId}] ✅ Flushed Baileys event buffer after reconnect.`);
+                    } catch (error) {
+                        console.warn(`[${this.userId}] ⚠️ Could not flush Baileys event buffer: ${error.message}`);
+                    }
+                }
+
+                // Validate a replacement socket shortly after a 503/open
+                // cycle. The normal watchdog runs every 45 seconds, which
+                // leaves a silent socket looking online for too long.
+                if (this.postOpenCheckTimer) clearTimeout(this.postOpenCheckTimer);
+                this.postOpenCheckTimer = setTimeout(async () => {
+                    this.postOpenCheckTimer = null;
+                    if (this.stopped || this.sock !== sock || this.status !== "online") return;
+                    try {
+                        const wsOpen = sock.ws && (
+                            sock.ws.isOpen === true ||
+                            sock.ws.readyState === 1 ||
+                            sock.ws.socket?.readyState === 1
+                        );
+                        if (!wsOpen) throw new Error("WebSocket not open after connection recovery");
+                        const probe = typeof sock.query === "function"
+                            ? sock.query({
+                                tag: "iq",
+                                attrs: { to: "s.whatsapp.net", type: "get", xmlns: "w:p" },
+                                content: [{ tag: "ping", attrs: {} }],
+                            }, 15000)
+                            : sock.fetchBlocklist();
+                        await withTimeout(probe, 15000, "Post-open WhatsApp probe");
+                        this.lastActivityAt = Date.now();
+                    } catch (error) {
+                        console.error(`[${this.userId}] ⚠️ Post-open socket probe failed: ${error.message}`);
+                        this._clearTimers();
+                        try { sock.end(new Error("Post-open socket probe failed")); } catch (_) {}
+                        if (this.sock === sock) {
+                            this.sock = null;
+                            this.status = "offline";
+                            this.isReconnecting = false;
+                            this._scheduleReconnect(3000);
+                        }
+                    }
+                }, 10000);
+                if (this.postOpenCheckTimer.unref) this.postOpenCheckTimer.unref();
 
                 // Init DB
                 try {
@@ -748,6 +810,7 @@ class BotInstance {
     _clearTimers() {
         if (this.alwaysOnlineInterval) { clearInterval(this.alwaysOnlineInterval); this.alwaysOnlineInterval = null; }
         if (this.healthCheckInterval) { clearInterval(this.healthCheckInterval); this.healthCheckInterval = null; }
+        if (this.postOpenCheckTimer) { clearTimeout(this.postOpenCheckTimer); this.postOpenCheckTimer = null; }
     }
 
     _scheduleReconnect(delayMs = 5000) {
