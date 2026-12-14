@@ -558,40 +558,6 @@ class BotInstance {
                     }
                 }
 
-                // Validate a replacement socket shortly after a 503/open
-                // cycle. The normal watchdog runs every 45 seconds, which
-                // leaves a silent socket looking online for too long.
-                if (this.postOpenCheckTimer) clearTimeout(this.postOpenCheckTimer);
-                this.postOpenCheckTimer = setTimeout(async () => {
-                    this.postOpenCheckTimer = null;
-                    if (this.stopped || this.sock !== sock || this.status !== "online") return;
-                    try {
-                        const wsOpen = sock.ws && (
-                            sock.ws.isOpen === true ||
-                            sock.ws.readyState === 1 ||
-                            sock.ws.socket?.readyState === 1
-                        );
-                        if (!wsOpen) throw new Error("WebSocket not open after connection recovery");
-                        // Use the same stable Baileys probe as the older
-                        // combined bot. A hand-built low-level IQ ping can
-                        // provoke service-unavailable (503) responses.
-                        const probe = sock.fetchBlocklist();
-                        await withTimeout(probe, 15000, "Post-open WhatsApp probe");
-                        this.lastActivityAt = Date.now();
-                    } catch (error) {
-                        console.error(`[${this.userId}] ⚠️ Post-open socket probe failed: ${error.message}`);
-                        this._clearTimers();
-                        try { sock.end(new Error("Post-open socket probe failed")); } catch (_) {}
-                        if (this.sock === sock) {
-                            this.sock = null;
-                            this.status = "offline";
-                            this.isReconnecting = false;
-                            this._scheduleReconnect(3000);
-                        }
-                    }
-                }, 10000);
-                if (this.postOpenCheckTimer.unref) this.postOpenCheckTimer.unref();
-
                 // Init DB
                 try {
                     const { initDb } = require("../firebox/db");
