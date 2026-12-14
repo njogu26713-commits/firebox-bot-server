@@ -810,7 +810,12 @@ class BotInstance {
                 console.log(`[${this.userId}] Status update received participant=${m.key.participant || "unknown"} id=${m.key.id || "unknown"}`);
             }
             const msgTime = extractTimestampSeconds(m.messageTimestamp);
-            if (!isStatus && this.botStartTime && msgTime && msgTime < this.botStartTime - 5) {
+            // WhatsApp can queue live messages while the replacement socket
+            // is completing its handshake. A five-second cutoff drops those
+            // messages and makes a successful reconnect look dead. Ignore
+            // only genuinely old history; Status messages are handled by the
+            // dedicated automation branch below.
+            if (!isStatus && this.botStartTime && msgTime && msgTime < this.botStartTime - 120) {
                 console.log(`[${this.userId}] Ignoring pre-connect message ${m.key?.id || "unknown"}.`);
                 continue;
             }
