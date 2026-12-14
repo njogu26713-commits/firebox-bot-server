@@ -50,7 +50,7 @@ class BotManager {
             if (!isOnline()) {
                 throw new Error("MongoDB is configured but unavailable; refusing to restore from the empty local token file.");
             }
-            console.log(`[RESTORE] Reading persistent bot registry from MongoDB database ${process.env.MONGODB_DATABASE || "firebox"}.`);
+            console.log(`[RESTORE] Reading persistent bot registry from MongoDB database ${process.env.MONGODB_DATABASE || "the database selected by MONGO_URL/MONGODB_URI"}.`);
         }
         let botIds = [];
         for (let attempt = 1; attempt <= 6; attempt++) {

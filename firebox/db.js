@@ -14,10 +14,12 @@ const initDb = async () => {
         return;
     }
     try {
-        await mongoose.connect(uri, {
-            serverSelectionTimeoutMS: 5000,
-            dbName: process.env.MONGODB_DATABASE || "firebox",
-        });
+        const connectOptions = { serverSelectionTimeoutMS: 5000 };
+        // Do not silently move an existing installation to a new database.
+        // When MONGODB_DATABASE is unset, MongoDB must use the database named
+        // in the URI, which is how older deployments stored their records.
+        if (process.env.MONGODB_DATABASE) connectOptions.dbName = process.env.MONGODB_DATABASE;
+        await mongoose.connect(uri, connectOptions);
         isDatabaseOnline = true;
         console.log("🗄️ MongoDB connected successfully.");
 
