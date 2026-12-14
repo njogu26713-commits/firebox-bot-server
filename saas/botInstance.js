@@ -172,10 +172,16 @@ class BotInstance {
                 this.sock = null;
             }
 
+            // A reconnect may already be in progress when the user requests
+            // a new pairing code. Do not leave the pairing promise waiting for
+            // that reconnect forever; pairing is an explicit restart request.
+            this.isReconnecting = false;
+            this.status = "offline";
+
             // The old socket may have emitted `close` before this method was
             // called. Do not rely only on that event to restart pairing.
             setTimeout(() => {
-                if (this.pairingRestartInProgress && !this.isReconnecting && !this.stopped) {
+                if (this.pairingRestartInProgress && !this.stopped) {
                     this._connectionLogic().catch(err => {
                         console.error(`[${this.userId}] ❌ Pairing restart connection failed:`, err.message);
                         this.isReconnecting = false;
