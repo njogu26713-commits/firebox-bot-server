@@ -55,7 +55,10 @@ async function useDatabaseAuthState(sessionName = "session") {
             return record ? JSON.parse(record.value, BufferJSON.reviver) : null;
         } catch (e) {
             console.error("❌ Auth read error:", e.message);
-            return null;
+            // A database error is not the same as a missing credential. Let
+            // the caller stop rather than silently creating a new session that
+            // would overwrite or replace the only durable WhatsApp identity.
+            throw e;
         }
     };
 

@@ -297,22 +297,30 @@ class BotInstance {
         // multi-file state only as a development/offline fallback.
         let authState;
         let usingDatabaseAuth = false;
-        try {
+        const configuredMongoUri = process.env.MONGO_URL || process.env.MONGODB_URI || process.env.MONGO_PUBLIC_URL;
+        if (configuredMongoUri) {
+            try {
             const { initDb, isOnline } = require("../firebox/db");
             console.log(`[${this.userId}] Loading auth state from MongoDB...`);
             await withTimeout(initDb(), 15000, "MongoDB connection");
-            if (isOnline()) {
-                const { useDatabaseAuthState } = require("../firebox/dbAuth");
-                authState = await withTimeout(
-                    useDatabaseAuthState(`saas_${this.userId}`),
-                    30000,
-                    "MongoDB auth state load"
-                );
-                usingDatabaseAuth = true;
-                console.log(`[${this.userId}] MongoDB auth state loaded.`);
+            if (!isOnline()) throw new Error("MongoDB is configured but unavailable; refusing ephemeral local auth fallback");
+            const { useDatabaseAuthState } = require("../firebox/dbAuth");
+            authState = await withTimeout(
+                useDatabaseAuthState(`saas_${this.userId}`),
+                30000,
+                "MongoDB auth state load"
+            );
+            usingDatabaseAuth = true;
+            console.log(`[${this.userId}] MongoDB auth state loaded from namespace saas_${this.userId}.`);
+            } catch (error) {
+                console.error(`[${this.userId}] Persistent MongoDB auth unavailable:`, error.message);
+                this.isReconnecting = false;
+                this.status = "offline";
+                this._scheduleReconnect(15000);
+                return;
             }
-        } catch (error) {
-            console.error(`[${this.userId}] MongoDB auth state unavailable:`, error.message);
+        } else {
+            console.warn(`[${this.userId}] No MongoDB URI configured; using local auth only (not safe for ephemeral deployments).`);
         }
         // stop() may have been called while database auth was loading. Do not
         // let that in-flight restore create a second socket after a reset.

@@ -14,7 +14,10 @@ const initDb = async () => {
         return;
     }
     try {
-        await mongoose.connect(uri, { serverSelectionTimeoutMS: 5000 });
+        await mongoose.connect(uri, {
+            serverSelectionTimeoutMS: 5000,
+            dbName: process.env.MONGODB_DATABASE || "firebox",
+        });
         isDatabaseOnline = true;
         console.log("🗄️ MongoDB connected successfully.");
 
