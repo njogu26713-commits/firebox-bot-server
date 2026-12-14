@@ -316,6 +316,11 @@ class BotInstance {
                 console.error(`[${this.userId}] Persistent MongoDB auth unavailable:`, error.message);
                 this.isReconnecting = false;
                 this.status = "offline";
+                if (this.pairingCodeReject) {
+                    this.pairingCodeReject(new Error(`Cannot start pairing until persistent MongoDB auth is available: ${error.message}`));
+                    this.pairingCodeResolve = null;
+                    this.pairingCodeReject = null;
+                }
                 this._scheduleReconnect(15000);
                 return;
             }
