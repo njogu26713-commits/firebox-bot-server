@@ -2,7 +2,7 @@ const path = require("path");
 const fs = require("fs");
 const { getUserCount } = require("../../firebox/userModel");
 const { getSettings } = require("../../lib/settings");
-const { quickReply } = require("../../lib/interactiveMessages");
+const { quickReply, sendInteractiveMessage } = require("../../lib/interactiveMessages");
 
 module.exports = {
     name: "menu",
@@ -259,7 +259,10 @@ module.exports = {
 
             // Keep native-flow buttons on a text message. WhatsApp clients can
             // silently downgrade image-plus-interactive payloads to plain text.
-            return await sock.sendMessage(jid, menuControls, { quoted: ctx.msg });
+            // `interactiveButtons` is a builder-level shape. The fork's
+            // sendMessage() does not serialize that property, so relay the
+            // generated InteractiveMessage protobuf directly.
+            return await sendInteractiveMessage(sock, jid, menuControls, { quoted: ctx.msg });
 
         } catch (e) {
             console.error("❌ Menu Dashboard Error:", e);
