@@ -32,17 +32,30 @@ async function useDatabaseAuthState(sessionName = "session") {
         return useMultiFileAuthState(sessionName);
     }
 
+    // Baileys can emit several creds.update/key.set events in a short burst.
+    // Serializing writes prevents concurrent Mongo operations from exhausting
+    // the pool and makes a slow database visible as one bounded queue instead
+    // of many independent 8.5s timeouts.
+    let writeQueue = Promise.resolve();
+    const enqueueWrite = (operation) => {
+        const next = writeQueue.then(operation, operation);
+        writeQueue = next.catch(() => {});
+        return next;
+    };
+
     const writeData = async (data, keyId) => {
         if (!isOnline() || mongoose.connection.readyState !== 1) return;
-        try {
-            const value = JSON.stringify(data, BufferJSON.replacer);
-            await withDbTimeout(
-                BaileysAuth.findOneAndUpdate({ keyId }, { keyId, value }, { upsert: true, returnDocument: "after" }).maxTimeMS(8000),
-                8500
-            );
-        } catch (e) {
-            console.error("❌ Auth write error:", e.message);
-        }
+        return enqueueWrite(async () => {
+            try {
+                const value = JSON.stringify(data, BufferJSON.replacer);
+                await withDbTimeout(
+                    BaileysAuth.findOneAndUpdate({ keyId }, { keyId, value }, { upsert: true, returnDocument: "after" }).maxTimeMS(8000),
+                    8500
+                );
+            } catch (e) {
+                console.error("❌ Auth write error:", e.message);
+            }
+        });
     };
 
     const readData = async (keyId) => {
@@ -64,14 +77,16 @@ async function useDatabaseAuthState(sessionName = "session") {
 
     const removeData = async (keyId) => {
         if (!isOnline() || mongoose.connection.readyState !== 1) return;
-        try {
-            await withDbTimeout(
-                BaileysAuth.deleteOne({ keyId }).maxTimeMS(8000),
-                8500
-            );
-        } catch (e) {
-            console.error("❌ Auth remove error:", e.message);
-        }
+        return enqueueWrite(async () => {
+            try {
+                await withDbTimeout(
+                    BaileysAuth.deleteOne({ keyId }).maxTimeMS(8000),
+                    8500
+                );
+            } catch (e) {
+                console.error("❌ Auth remove error:", e.message);
+            }
+        });
     };
 
     const credsKey = `${sessionName}_creds`;
@@ -98,15 +113,36 @@ async function useDatabaseAuthState(sessionName = "session") {
                     return data;
                 },
                 set: async (data) => {
-                    const tasks = [];
+                    if (!isOnline() || mongoose.connection.readyState !== 1) return;
+                    const operations = [];
                     for (const category in data) {
                         for (const id in data[category]) {
                             const value = data[category][id];
                             const keyId = `${sessionName}_${category}_${id}`;
-                            tasks.push(value ? writeData(value, keyId) : removeData(keyId));
+                            if (value) {
+                                operations.push({
+                                    updateOne: {
+                                        filter: { keyId },
+                                        update: { $set: { keyId, value: JSON.stringify(value, BufferJSON.replacer) } },
+                                        upsert: true,
+                                    },
+                                });
+                            } else {
+                                operations.push({ deleteOne: { filter: { keyId } } });
+                            }
                         }
                     }
-                    await Promise.all(tasks);
+                    if (!operations.length) return;
+                    return enqueueWrite(async () => {
+                        try {
+                            await withDbTimeout(
+                                BaileysAuth.bulkWrite(operations, { ordered: false }).then(() => undefined),
+                                8500
+                            );
+                        } catch (e) {
+                            console.error("❌ Auth batch write error:", e.message);
+                        }
+                    });
                 }
             }
         },
