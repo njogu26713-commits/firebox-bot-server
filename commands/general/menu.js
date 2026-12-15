@@ -2,6 +2,7 @@ const path = require("path");
 const fs = require("fs");
 const { getUserCount } = require("../../firebox/userModel");
 const { getSettings } = require("../../lib/settings");
+const { standardButtons } = require("../../lib/interactiveMessages");
 
 module.exports = {
     name: "menu",
@@ -248,15 +249,25 @@ module.exports = {
             // Plain text + image — most compatible, fast, and 100% reliable
             let plainText = menuBody + `\n\n`;
             if (footerText) plainText += `\n_${footerText}_`;
+            const menuControls = standardButtons(plainText, [
+                { id: ".menu general", text: "General" },
+                { id: ".menu ai", text: "AI" },
+                { id: ".menu system", text: "System" },
+            ], { footer: footerText });
 
             if (banner) {
                 try {
-                    return await sock.sendMessage(jid, { image: banner, caption: plainText }, { quoted: ctx.msg });
+                    return await sock.sendMessage(jid, {
+                        image: banner,
+                        caption: plainText,
+                        footer: menuControls.footer,
+                        buttons: menuControls.buttons,
+                    }, { quoted: ctx.msg });
                 } catch (imgErr) {
                     console.warn("⚠️ Failed to send banner image, sending text menu fallback:", imgErr.message);
                 }
             }
-            return await sock.sendMessage(jid, { text: plainText }, { quoted: ctx.msg });
+            return await sock.sendMessage(jid, menuControls, { quoted: ctx.msg });
 
         } catch (e) {
             console.error("❌ Menu Dashboard Error:", e);
