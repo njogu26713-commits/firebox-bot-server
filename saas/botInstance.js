@@ -642,7 +642,8 @@ class BotInstance {
                     lastDisconnect?.error?.code === "ECONNRESET" ||
                     statusCode === DisconnectReason.connectionLost ||
                     statusCode === DisconnectReason.connectionClosed ||
-                    statusCode === DisconnectReason.timedOut;
+                    statusCode === DisconnectReason.timedOut ||
+                    statusCode === DisconnectReason.restartRequired;
 
                 if (!isNetworkError) this.consecutiveFailures++;
 
@@ -653,19 +654,14 @@ class BotInstance {
                         this.sessionIdInvalid = true;
                         this.sessionId = null;
                     }
-                    // A repeated 515 can come from stale persisted Baileys
-                    // credentials. Clearing only the local folder causes the
-                    // next MongoDB-backed reconnect to reuse the same session.
-                    try {
-                        const { clearDatabaseAuthState } = require("../firebox/dbAuth");
-                        await clearDatabaseAuthState(`saas_${this.userId}`);
-                        this.sessionInvalidated = true;
-                        console.log(`[${this.userId}] 🧹 Cleared stale MongoDB auth state after repeated disconnects. Pair again.`);
-                    } catch (error) {
-                        console.error(`[${this.userId}] Failed to clear stale MongoDB auth:`, error.message);
-                    }
-                    this.wipeSession();
-                    this._scheduleReconnect(5000);
+                    // Never delete durable credentials merely because the
+                    // socket has failed repeatedly. WhatsApp can emit 515,
+                    // rate-limit, and transport failures without logging out
+                    // the device. Clearing MongoDB auth here forced users to
+                    // unpair/pair again and also discarded valid signal keys.
+                    // A genuine logged-out/401 event is handled above.
+                    console.warn(`[${this.userId}] ⚠️ Repeated disconnects; retaining MongoDB auth and retrying without re-pairing.`);
+                    this._scheduleReconnect(15000);
                 } else {
                     const delay = 10000;
                     this._scheduleReconnect(delay);
