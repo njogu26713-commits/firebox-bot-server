@@ -2,7 +2,7 @@ const path = require("path");
 const fs = require("fs");
 const { getUserCount } = require("../../firebox/userModel");
 const { getSettings } = require("../../lib/settings");
-const { quickReply, sendInteractiveMessage } = require("../../lib/interactiveMessages");
+const { commandActionButtons, nativeFlow, sendInteractiveMessage } = require("../../lib/interactiveMessages");
 
 module.exports = {
     name: "menu",
@@ -249,13 +249,10 @@ module.exports = {
             // Plain text + image — most compatible, fast, and 100% reliable
             let plainText = menuBody + `\n\n`;
             if (footerText) plainText += `\n_${footerText}_`;
-            // WhatsApp clients increasingly hide legacy `buttons` payloads.
-            // Use native-flow quick replies from the Itsukichan fork instead.
-            const menuControls = quickReply(plainText, [
-                { id: ".menu general", text: "General" },
-                { id: ".menu ai", text: "AI" },
-                { id: ".menu system", text: "System" },
-            ], { footer: footerText });
+            // Keep the website, channel, and self-chat Menu links together as
+            // three URL actions. WhatsApp does not render URL and quick-reply
+            // buttons mixed in the same native-flow message.
+            const menuControls = nativeFlow(plainText, commandActionButtons(sock), { footer: footerText });
 
             // Keep native-flow buttons on a text message. WhatsApp clients can
             // silently downgrade image-plus-interactive payloads to plain text.

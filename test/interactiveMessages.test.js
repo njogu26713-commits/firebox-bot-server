@@ -1,6 +1,13 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { nativeFlowBizNode, quickReply } = require("../lib/interactiveMessages");
+const {
+    commandActionButtons,
+    installCommandReplyButtons,
+    nativeFlow,
+    nativeFlowBizNode,
+    quickReply,
+} = require("../lib/interactiveMessages");
+const botContext = require("../lib/botContext");
 
 test("native-flow relay metadata identifies the first button's flow", () => {
     const payload = quickReply("Menu", [{ id: ".menu general", text: "General" }]);
@@ -24,4 +31,40 @@ test("native-flow relay metadata identifies the first button's flow", () => {
 
 test("native-flow relay metadata uses mixed when the message has no buttons", () => {
     assert.equal(nativeFlowBizNode().content[0].content[0].attrs.name, "mixed");
+});
+
+test("the three command actions use the requested Website, Channel, and bot Menu URLs", () => {
+    const buttons = commandActionButtons({ myJid: "254769564723:8@s.whatsapp.net" });
+    assert.equal(buttons.length, 3);
+    assert.deepEqual(buttons.map(button => button.name), ["cta_url", "cta_url", "cta_url"]);
+    assert.deepEqual(buttons.map(button => JSON.parse(button.buttonParamsJson)), [
+        { display_text: "Website", url: "https://spiritedbotv5.firebox.live" },
+        { display_text: "Channel", url: "https://whatsapp.com/channel/0029Vb8elJp77qVJlCeiNX26" },
+        { display_text: "Menu", url: "https://wa.me/254769564723?text=.menu" },
+    ]);
+});
+
+test("nativeFlow builder preserves prepared buttonParamsJson", () => {
+    const preparedButtons = commandActionButtons({ myJid: "254769564723@s.whatsapp.net" });
+    const message = nativeFlow("Reply", preparedButtons);
+    assert.deepEqual(message.interactiveButtons, preparedButtons);
+});
+
+test("command-scoped text replies become native-flow messages with three buttons", async () => {
+    let originalSendCount = 0;
+    let relayedMessage;
+    const sock = {
+        user: { id: "254769564723:2@s.whatsapp.net" },
+        sendMessage: async () => { originalSendCount++; return { key: { id: "plain" } }; },
+        relayMessage: async (_jid, message, options) => { relayedMessage = { message, options }; },
+    };
+    installCommandReplyButtons(sock);
+
+    await botContext.run({ withCommandActionButtons: true }, () =>
+        sock.sendMessage("254700000001@s.whatsapp.net", { text: "Command complete" }));
+
+    assert.equal(originalSendCount, 0);
+    assert.equal(relayedMessage.message.interactiveMessage.nativeFlowMessage.messageVersion, 1);
+    assert.equal(relayedMessage.message.interactiveMessage.nativeFlowMessage.buttons.length, 3);
+    assert.equal(relayedMessage.options.additionalNodes[0].content[0].attrs.type, "native_flow");
 });

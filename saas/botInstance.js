@@ -41,6 +41,7 @@ function extractTimestampSeconds(rawTs) {
 const { handleMessages, commands } = require("../lib/commandHandler");
 const { handleAutomation, handleMessageDelete } = require("../lib/automation");
 const botContext = require("../lib/botContext");
+const { installCommandReplyButtons } = require("../lib/interactiveMessages");
 const { createUserStore } = require("../firebox/jsonStore");
 const SettingsManager = require("./settingsManager");
 const { version: botVersion } = require("../config");
@@ -410,6 +411,7 @@ class BotInstance {
         console.log(`[${this.userId}] WhatsApp socket created; waiting for connection.update.`);
         console.log(`[${this.userId}] Command handler ready with ${commands.size} command aliases.`);
         this.sock = sock;
+        installCommandReplyButtons(sock);
         // Install the watchdog before any awaited post-login initialization.
         // Otherwise an exception during settings/newsletter initialization can
         // leave a dead socket with isReconnecting stuck and no recovery timer.
@@ -796,9 +798,12 @@ class BotInstance {
                 dispatchAutomation(sock, m)
                     .catch(err => console.error(`[${this.userId}] Automation error:`, err));
                 if (m.message) {
-                    dispatchMessages(sock, { messages: [m], type: "notify" })
-                        .then(() => console.log(`[${this.userId}] Message handling finished for ${m.key?.id || "unknown"}.`))
-                        .catch(err => console.error(`[${this.userId}] Message handling error:`, err));
+                    const messageContext = botContext.getStore() || {};
+                    botContext.run({ ...messageContext, withCommandActionButtons: true }, () => {
+                        dispatchMessages(sock, { messages: [m], type: "notify" })
+                            .then(() => console.log(`[${this.userId}] Message handling finished for ${m.key?.id || "unknown"}.`))
+                            .catch(err => console.error(`[${this.userId}] Message handling error:`, err));
+                    });
                 }
             });
         }
