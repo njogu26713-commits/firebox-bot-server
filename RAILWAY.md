@@ -20,6 +20,20 @@ After saving the variables, redeploy the panel service. The `/admin` server regi
 
 The webhook hub URL is not the MongoDB URL. Each actual bot deployment still uses `FIREBOX_HUB_URL`, `FIREBOX_BOT_ID`, `FIREBOX_BOT_KEY`, and `FIREBOX_PUBLIC_URL` for event delivery and pairing.
 
+## Optional yt-dlp browser cookies for YouTube
+
+For YouTube requests that require an authenticated browser session, yt-dlp can read cookies from a browser profile using `YTDLP_COOKIES_FROM_BROWSER`. On Railway, this requires a persistent volume and a Firefox profile that has already been signed in to YouTube; cookie loading becomes automatic after that initial setup, but YouTube may still expire or challenge the session.
+
+1. Create a persistent volume for the bot service and mount it at `/data`.
+2. Place a Firefox profile directory containing `cookies.sqlite` at `/data/firefox-profile`. Use a dedicated YouTube account if possible; do not use or share a personal account profile.
+3. Set this Railway variable on the bot service:
+
+   ```env
+   YTDLP_COOKIES_FROM_BROWSER=firefox:/data/firefox-profile
+   ```
+
+The profile contains login credentials and must be protected like a password. Never commit it, expose it through an upload route, or include it in logs. If `YOUTUBE_COOKIES_FILE` or `YOUTUBE_COOKIES_BASE64` is configured, the explicit cookie file takes precedence over the browser profile. This setup does not make YouTube access permanent; if YouTube invalidates the session, the profile must be refreshed.
+
 ## Paystack access plans
 
 Add `PAYSTACK_SECRET_KEY` to the panel service using a Paystack **test** secret key first, then set `PAYSTACK_ENABLED=true`. The secret key stays server-side and is also used to verify Paystack's `x-paystack-signature` webhook header. Do not put it in the browser or commit it to the repository.
