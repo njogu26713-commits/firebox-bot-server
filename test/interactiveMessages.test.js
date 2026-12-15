@@ -68,3 +68,26 @@ test("command-scoped text replies become native-flow messages with three buttons
     assert.equal(relayedMessage.message.interactiveMessage.nativeFlowMessage.buttons.length, 3);
     assert.equal(relayedMessage.options.additionalNodes[0].content[0].attrs.type, "native_flow");
 });
+
+test("a timed-out command button relay falls back to the original plain-text reply", async () => {
+    const previousTimeout = process.env.FIREBOX_BUTTON_RELAY_TIMEOUT_MS;
+    process.env.FIREBOX_BUTTON_RELAY_TIMEOUT_MS = "15";
+    let originalContent;
+    const sock = {
+        sendMessage: async (_jid, content) => {
+            originalContent = content;
+            return { key: { id: "plain-fallback" } };
+        },
+        relayMessage: async () => new Promise(() => {}),
+    };
+    installCommandReplyButtons(sock);
+
+    try {
+        await botContext.run({ withCommandActionButtons: true }, () =>
+            sock.sendMessage("254700000001@s.whatsapp.net", { text: "Ping reply" }));
+        assert.deepEqual(originalContent, { text: "Ping reply" });
+    } finally {
+        if (previousTimeout === undefined) delete process.env.FIREBOX_BUTTON_RELAY_TIMEOUT_MS;
+        else process.env.FIREBOX_BUTTON_RELAY_TIMEOUT_MS = previousTimeout;
+    }
+});
