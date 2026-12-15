@@ -262,7 +262,12 @@ module.exports = {
             // `interactiveButtons` is a builder-level shape. The fork's
             // sendMessage() does not serialize that property, so relay the
             // generated InteractiveMessage protobuf directly.
-            return await sendInteractiveMessage(sock, jid, menuControls, { quoted: ctx.msg });
+            try {
+                return await sendInteractiveMessage(sock, jid, menuControls, { quoted: ctx.msg });
+            } catch (interactiveError) {
+                console.error("⚠️ Native-flow menu delivery failed; sending text menu fallback:", interactiveError.message);
+                return await sock.sendMessage(jid, { text: plainText }, { quoted: ctx.msg });
+            }
 
         } catch (e) {
             console.error("❌ Menu Dashboard Error:", e);
