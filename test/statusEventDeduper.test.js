@@ -1,6 +1,12 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { createStatusEventDeduper } = require("../lib/statusEventDeduper");
+const { createStatusEventDeduper, isStatusReactionEvent } = require("../lib/statusEventDeduper");
+
+test("status reaction messages are classified separately from actual status posts", () => {
+    assert.equal(isStatusReactionEvent({ message: { reactionMessage: { text: "❤️" } } }), true);
+    assert.equal(isStatusReactionEvent({ message: { imageMessage: {} } }), false);
+    assert.equal(isStatusReactionEvent({ message: { conversation: "A status" } }), false);
+});
 
 test("status event deduper suppresses repeated message IDs from the same participant", () => {
     const isDuplicate = createStatusEventDeduper();
