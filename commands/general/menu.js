@@ -257,18 +257,8 @@ module.exports = {
                 { id: ".menu system", text: "System" },
             ], { footer: footerText });
 
-            if (banner) {
-                try {
-                    return await sock.sendMessage(jid, {
-                        image: banner,
-                        caption: plainText,
-                        footer: menuControls.footer,
-                        interactiveButtons: menuControls.interactiveButtons,
-                    }, { quoted: ctx.msg });
-                } catch (imgErr) {
-                    console.warn("⚠️ Failed to send banner image, sending text menu fallback:", imgErr.message);
-                }
-            }
+            // Keep native-flow buttons on a text message. WhatsApp clients can
+            // silently downgrade image-plus-interactive payloads to plain text.
             return await sock.sendMessage(jid, menuControls, { quoted: ctx.msg });
 
         } catch (e) {
