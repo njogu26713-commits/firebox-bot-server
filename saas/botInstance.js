@@ -767,12 +767,13 @@ class BotInstance {
             // some protocol versions can expose the JID/participant on the
             // message object instead. Normalize both forms before applying
             // the ordinary chat filters.
-            const messageJid = m.key?.remoteJid || m.remoteJid;
+            const messageJid = m.key?.remoteJid || m.remoteJid || m.message?.key?.remoteJid;
+            console.log(`[${this.userId}] Incoming message id=${m.key?.id || "unknown"} remoteJid=${messageJid || "missing"} participant=${m.key?.participant || m.participant || "missing"} types=${Object.keys(m.message || {}).join(",") || "none"}`);
             const isStatus = messageJid === "status@broadcast";
             if (isStatus) {
                 m.key = m.key || {};
                 m.key.remoteJid = "status@broadcast";
-                if (!m.key.participant && m.participant) m.key.participant = m.participant;
+                if (!m.key.participant) m.key.participant = m.participant || m.message?.key?.participant;
                 console.log(`[${this.userId}] Status update received participant=${m.key.participant || "unknown"} id=${m.key.id || "unknown"}`);
             }
             const msgTime = extractTimestampSeconds(m.messageTimestamp);
