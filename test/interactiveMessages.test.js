@@ -91,3 +91,20 @@ test("a timed-out command button relay falls back to the original plain-text rep
         else process.env.FIREBOX_BUTTON_RELAY_TIMEOUT_MS = previousTimeout;
     }
 });
+
+test("unsupported command media is sent once without a separate button follow-up", async () => {
+    const sentMessages = [];
+    const sock = {
+        sendMessage: async (_jid, content, options) => {
+            sentMessages.push({ content, options });
+            return { key: { id: "media-once" } };
+        },
+    };
+    installCommandReplyButtons(sock);
+
+    await botContext.run({ withCommandActionButtons: true }, () =>
+        sock.sendMessage("254700000001@s.whatsapp.net", { sticker: Buffer.from("sticker") }));
+
+    assert.equal(sentMessages.length, 1);
+    assert.deepEqual(sentMessages[0].content, { sticker: Buffer.from("sticker") });
+});
