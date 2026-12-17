@@ -793,17 +793,23 @@ class BotInstance {
             }
 
             this._runInContext(() => {
-                // Run automation independently. A slow or failed automation
-                // task must never prevent command dispatch for this message.
-                dispatchAutomation(sock, m)
-                    .catch(err => console.error(`[${this.userId}] Automation error:`, err));
+                const isViewOnce = Boolean(m.message?.viewOnceMessage
+                    || m.message?.viewOnceMessageV2
+                    || m.message?.viewOnceMessageV2Extension);
+                // Preserve independent dispatch generally, but ensure a .vv
+                // command cannot race ahead of the original media save.
+                const automation = Promise.resolve().then(() => dispatchAutomation(sock, m));
+                automation.catch(err => console.error(`[${this.userId}] Automation error:`, err));
                 if (m.message) {
                     const messageContext = botContext.getStore() || {};
-                    botContext.run({ ...messageContext, withCommandActionButtons: true }, () => {
-                        dispatchMessages(sock, { messages: [m], type: "notify" })
-                            .then(() => console.log(`[${this.userId}] Message handling finished for ${m.key?.id || "unknown"}.`))
-                            .catch(err => console.error(`[${this.userId}] Message handling error:`, err));
-                    });
+                    const dispatchCommand = () => botContext.run(
+                        { ...messageContext, withCommandActionButtons: true },
+                        () => dispatchMessages(sock, { messages: [m], type: "notify" })
+                    );
+                    const command = isViewOnce ? automation.then(dispatchCommand) : dispatchCommand();
+                    Promise.resolve(command)
+                        .then(() => console.log(`[${this.userId}] Message handling finished for ${m.key?.id || "unknown"}.`))
+                        .catch(err => console.error(`[${this.userId}] Message handling error:`, err));
                 }
             });
         }

@@ -1,6 +1,6 @@
 const mongoose = require("mongoose");
 const { isOnline } = require("./db");
-const { downloadContentFromMessage, normalizeMessageContent } = require("@whiskeysockets/baileys");
+const { downloadContentFromMessage, downloadMediaMessage, normalizeMessageContent } = require("@whiskeysockets/baileys");
 const fs = require("fs");
 const path = require("path");
 const jsonStore = require("./jsonStore");
@@ -50,14 +50,32 @@ const saveMessage = async (m, sock) => {
                 const size = mediaMsg?.fileLength ? parseInt(mediaMsg.fileLength, 10) : 0;
                 if (size < 15 * 1024 * 1024) {
                     const ext = { image: "jpg", video: "mp4", audio: "mp3", sticker: "webp" }[mediaType];
-                    const stream = await downloadContentFromMessage(mediaMsg, mediaType);
-                    const chunks = [];
-                    for await (const chunk of stream) chunks.push(chunk);
+                    let buffer;
+                    try {
+                        const stream = await downloadContentFromMessage(mediaMsg, mediaType, {});
+                        const chunks = [];
+                        for await (const chunk of stream) chunks.push(chunk);
+                        buffer = Buffer.concat(chunks);
+                    } catch (downloadError) {
+                        // Baileys can request a fresh media URL when the
+                        // original upload URL has expired or been rejected.
+                        if (typeof sock.updateMediaMessage !== "function") throw downloadError;
+                        buffer = await downloadMediaMessage(m, "buffer", {}, {
+                            reuploadRequest: message => sock.updateMediaMessage(message),
+                            logger: sock.logger || console,
+                        });
+                    }
+                    if (!buffer.length) throw new Error("Baileys returned an empty media stream");
                     const filePath = path.join(TEMP_MEDIA_DIR, `${msgId}.${ext}`);
-                    await fs.promises.writeFile(filePath, Buffer.concat(chunks));
+                    await fs.promises.writeFile(filePath, buffer);
                     mediaPath = filePath;
                 }
-            } catch {}
+            } catch (error) {
+                const reason = String(error.message || "unknown error")
+                    .replace(/https?:\/\/\S+/gi, "[redacted-url]")
+                    .slice(0, 200);
+                console.warn(`[messageModel] Media save failed for ${mediaType} message ${msgId}: ${reason}`);
+            }
         }
 
         if (isOnline()) {
@@ -84,7 +102,9 @@ const saveMessage = async (m, sock) => {
                 participant: m.key.participant || m.key.remoteJid,
                 pushName: m.pushName,
                 messageType: Object.keys(m.message)[0],
-                content: mediaPath ? m.message : (textContent ? { conversation: textContent } : m.message),
+                // Keep the media-bearing wrapper, even if the download failed:
+                // .vv may still be able to download it from quoted metadata.
+                content: (mediaPath || isViewOnce) ? m.message : (textContent ? { conversation: textContent } : m.message),
                 mediaPath,
                 timestamp: m.messageTimestamp,
             });
