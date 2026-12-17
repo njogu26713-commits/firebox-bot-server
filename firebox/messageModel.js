@@ -1,6 +1,6 @@
 const mongoose = require("mongoose");
 const { isOnline } = require("./db");
-const { downloadContentFromMessage } = require("@whiskeysockets/baileys");
+const { downloadContentFromMessage, normalizeMessageContent } = require("@whiskeysockets/baileys");
 const fs = require("fs");
 const path = require("path");
 const jsonStore = require("./jsonStore");
@@ -34,12 +34,14 @@ const saveMessage = async (m, sock) => {
 
         let mediaPath = null;
         const msgId = m.key.id;
-        const message = m.message.viewOnceMessageV2?.message || m.message.viewOnceMessage?.message || m.message;
+        const message = normalizeMessageContent(m.message) || m.message;
         const mediaType = message.imageMessage ? "image" : message.videoMessage ? "video" :
                           message.audioMessage ? "audio" : message.stickerMessage ? "sticker" : null;
 
         const settings = getSettings();
-        const isViewOnce = m.message.viewOnceMessageV2 || m.message.viewOnceMessage;
+        const isViewOnce = m.message.viewOnceMessageV2
+            || m.message.viewOnceMessageV2Extension
+            || m.message.viewOnceMessage;
         const shouldDownload = isViewOnce || settings.antiDelete || settings.statusAntiDelete;
 
         if (mediaType && sock && shouldDownload) {
@@ -82,7 +84,7 @@ const saveMessage = async (m, sock) => {
                 participant: m.key.participant || m.key.remoteJid,
                 pushName: m.pushName,
                 messageType: Object.keys(m.message)[0],
-                content: textContent ? { conversation: textContent } : m.message,
+                content: mediaPath ? m.message : (textContent ? { conversation: textContent } : m.message),
                 mediaPath,
                 timestamp: m.messageTimestamp,
             });
