@@ -134,6 +134,49 @@ test("BotInstance watchdog does not abort a socket still in connecting handshake
     }
 });
 
+test("a stalled outbound send restarts the active socket without user action", () => {
+    const bot = createTempBot("send_timeout_reconnect");
+    try {
+        let ended = false;
+        let reconnectDelay = null;
+        const sock = { end: () => { ended = true; } };
+        bot.sock = sock;
+        bot.status = "online";
+        bot._scheduleReconnect = delayMs => { reconnectDelay = delayMs; };
+
+        bot._recoverAfterSendTimeout(sock, "WhatsApp send timed out");
+
+        assert.equal(ended, true);
+        assert.equal(bot.sock, null);
+        assert.equal(bot.status, "offline");
+        assert.equal(reconnectDelay, 3000);
+    } finally {
+        bot.stop();
+        fs.rmSync(bot.sessionDir, { recursive: true, force: true });
+    }
+});
+
+test("a stale socket send timeout cannot restart a replacement connection", () => {
+    const bot = createTempBot("stale_send_timeout");
+    try {
+        let ended = false;
+        let reconnectScheduled = false;
+        const oldSock = { end: () => { ended = true; } };
+        bot.sock = { end: () => {} };
+        bot.status = "online";
+        bot._scheduleReconnect = () => { reconnectScheduled = true; };
+
+        bot._recoverAfterSendTimeout(oldSock, "WhatsApp send timed out");
+
+        assert.equal(ended, false);
+        assert.equal(reconnectScheduled, false);
+        assert.notEqual(bot.sock, null);
+    } finally {
+        bot.stop();
+        fs.rmSync(bot.sessionDir, { recursive: true, force: true });
+    }
+});
+
 test("handleMessages processes every command in a multi-message upsert batch", async () => {
     const sentTexts = [];
     const nowSec = Math.floor(Date.now() / 1000);

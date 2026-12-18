@@ -443,7 +443,21 @@ class BotInstance {
                     }
                 }
             }
-            return await originalSendMessage(jid, content, options);
+            const hasMedia = content && typeof content === "object"
+                && ["image", "video", "audio", "document", "sticker", "ptv"].some(key => key in content);
+            const timeoutMs = hasMedia ? 60000 : 20000;
+            try {
+                return await withTimeout(
+                    originalSendMessage(jid, content, options),
+                    timeoutMs,
+                    "WhatsApp send"
+                );
+            } catch (error) {
+                if (error.message?.startsWith("WhatsApp send timed out")) {
+                    this._recoverAfterSendTimeout(sock, error.message);
+                }
+                throw error;
+            }
         };
 
         // SESSION_ID watchdog
@@ -835,6 +849,17 @@ class BotInstance {
         if (this.reconnectTimer.unref) this.reconnectTimer.unref();
     }
 
+    _recoverAfterSendTimeout(sock, reason) {
+        if (this.stopped || this.sock !== sock) return;
+        console.error(`[${this.userId}] ⚠️ Outbound send stalled; reconnecting automatically: ${reason}`);
+        this._clearTimers();
+        this.status = "offline";
+        this.isReconnecting = false;
+        this.sock = null;
+        try { sock.end(new Error("Outbound send watchdog reconnect")); } catch (_) {}
+        this._scheduleReconnect(3000);
+    }
+
     async _runWatchdogCheck(sock) {
         if (this.stopped || this.sock !== sock) return;
         try {
@@ -885,7 +910,7 @@ class BotInstance {
 
     _startHealthWatchdog(sock) {
         if (this.healthCheckInterval) clearInterval(this.healthCheckInterval);
-        this.healthCheckInterval = setInterval(() => this._runWatchdogCheck(sock), 3 * 60 * 1000);
+        this.healthCheckInterval = setInterval(() => this._runWatchdogCheck(sock), 60 * 1000);
         if (this.healthCheckInterval.unref) this.healthCheckInterval.unref();
     }
 }
